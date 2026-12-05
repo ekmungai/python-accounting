@@ -13,6 +13,7 @@ Represents amounts oustanding to/from suppliers/clients, grouped by their age.
 from datetime import datetime
 from python_accounting.models import Account
 from python_accounting.config import config
+from python_accounting.reports.financial_statement import check_single_currency
 from python_accounting.utils.dates import get_dates
 
 
@@ -64,6 +65,10 @@ class AgingSchedule:
         account_type: Account.AccountType,
         end_date: datetime = None,
     ) -> None:
+        # M10: the schedule adds outstanding amounts across accounts,
+        # so it refuses a multi-currency entity up front, as the
+        # financial statements do.
+        check_single_currency(session)
         self.account_type = account_type
         self.accounts = []
         self.balances = {k: 0 for k, v in self.brackets.items()}

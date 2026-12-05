@@ -70,6 +70,8 @@ class ClearingMixin:
             select(Assignment)
             .filter(Assignment.assigned_id == self.id)
             .filter(Assignment.assigned_type == self.__class__.__name__)
+            # L5: explicit entity filter; see Account.section_balances.
+            .filter(Assignment.entity_id == self.entity_id)
         ).all()
 
     def unclear(self, session) -> None:

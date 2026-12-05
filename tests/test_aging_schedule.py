@@ -1,3 +1,4 @@
+import pytest
 from dateutil.relativedelta import relativedelta
 from datetime import datetime
 from python_accounting.models import (
@@ -583,3 +584,76 @@ def test_payables_aging_schedule(session, entity, currency):
     assert schedule.accounts[1].balances["181 - 270 days"] == 0
     assert schedule.accounts[1].balances["271 - 365 days"] == 83
     assert schedule.accounts[1].balances["365+ (bad debts)"] == 0
+
+
+@pytest.mark.parametrize(
+    "age,expected_bracket",
+    [
+        (30, "current"),
+        (31, "31 - 90 days"),
+        (90, "31 - 90 days"),
+        (91, "91 - 180 days"),
+        (180, "91 - 180 days"),
+        (181, "181 - 270 days"),
+        (270, "181 - 270 days"),
+        (271, "271 - 365 days"),
+    ],
+)
+def test_aging_schedule_boundary_ages(
+    session, entity, currency, post_document, age, expected_bracket
+):
+    """L10: each bracket edge lands in the expected bucket.
+
+    The schedule takes the first bracket whose max age is at least the
+    transaction age (maxima 30, 90, 180, 270, 365 from config.toml), so
+    an age of exactly 30 is current while 31 is 31-90 days, and so on.
+    Before this test the suite pinned only the 365 boundary, so an
+    off-by-one at 30, 90, 180 or 270 would not have been caught.
+
+    A posted invoice is used, not a raw Balance row: Balance.validate
+    requires a Balance's date to precede its reporting period, so a
+    Balance dated 30 days ago is rejected outright.
+    """
+    client = Account(
+        name="test account one",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="test account two",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all(
+        [
+            client,
+            revenue,
+            ReportingPeriod(
+                calendar_year=datetime.now().year - 1,
+                period_count=2,
+                entity_id=entity.id,
+            ),
+        ]
+    )
+    session.commit()
+
+    post_document(
+        ClientInvoice,
+        client,
+        revenue,
+        datetime.now() - relativedelta(days=age),
+        "100",
+    )
+
+    schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
+
+    assert schedule.balances[expected_bracket] == 100
+    assert schedule.accounts[0].balances[expected_bracket] == 100
+    # Each transaction takes exactly one bracket, and the buckets sum to
+    # the outstanding total.
+    assert sum(schedule.balances.values()) == 100
+    for bracket, total in schedule.balances.items():
+        if bracket != expected_bracket:
+            assert total == 0

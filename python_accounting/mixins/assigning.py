@@ -10,7 +10,6 @@ Provides functionality to assignable Transactions for clearing clearable Transac
 
 """
 
-from datetime import datetime
 from decimal import Decimal
 from sqlalchemy import func, select
 
@@ -67,7 +66,10 @@ class AssigningMixin:
         )
 
         return session.scalars(
-            select(Assignment).filter(Assignment.transaction_id == self.id)
+            select(Assignment)
+            .filter(Assignment.transaction_id == self.id)
+            # L5: explicit entity filter; see Account.section_balances.
+            .filter(Assignment.entity_id == self.entity_id)
         ).all()
 
     def unassign(self, session) -> None:
@@ -101,18 +103,37 @@ class AssigningMixin:
 
         balance = self.balance(session)
 
-        for clearable in self.account.statement(session, None, None, True)[
+        # M9: the receipt date is the as-at date for the whole assignment:
+        # targets are chosen as at the receipt date, uncleared amounts are
+        # measured as at the receipt date, and the assignment is stamped
+        # with the receipt date, so the assignment, the target choice, and
+        # the reports all agree. A receipt therefore cannot clear an
+        # invoice dated after itself.
+        receipt_date = self.transaction_date
+        for clearable in self.account.statement(session, None, receipt_date, True)[
             "transactions"
         ]:
             if balance == 0:
                 break
 
-            uncleared_amount = clearable.amount - clearable.cleared(session)
+            # M9: the uncleared amount is measured as at the receipt date,
+            # capped by the lifetime uncleared amount. The as-at measure is
+            # what the reports see; the lifetime cap is what
+            # Assignment.validate enforces (a future-dated reservation
+            # still consumes lifetime capacity, so assigning the as-at
+            # amount on top of it would overclear). The lifetime amount
+            # never exceeds the as-at amount, so the cap is the binding
+            # term wherever a future reservation exists.
+            uncleared_amount = min(
+                clearable.amount
+                - clearable.cleared(session, end_date=receipt_date),
+                clearable.amount - clearable.cleared(session),
+            )
             if uncleared_amount == 0:
                 continue
 
             assignment = Assignment(
-                assignment_date=datetime.now(),
+                assignment_date=receipt_date,
                 transaction_id=self.id,
                 assigned_id=clearable.id,
                 assigned_type=clearable.__class__.__name__,

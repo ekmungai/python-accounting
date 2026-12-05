@@ -4,8 +4,20 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy import select
 from sqlalchemy.engine import make_url
-from python_accounting.models import Entity, Base, Currency, LineItem
+
+from python_accounting.models import (
+    Account,
+    Balance,
+    Base,
+    Currency,
+    Entity,
+    Ledger,
+    LineItem,
+    Tax,
+)
+from python_accounting.transactions import CashPurchase, CashSale
 from python_accounting.database.session import get_session
 from python_accounting.config import config
 
@@ -159,5 +171,69 @@ def fixed_today(monkeypatch):
             return cls.now()
 
     monkeypatch.setattr("python_accounting.utils.dates.datetime", FixedDateTime)
-    monkeypatch.setattr("python_accounting.mixins.assigning.datetime", FixedDateTime)
+    # M9: bulk assignment no longer reads today (it stamps the receipt
+    # date), so there is no assigning.datetime to freeze any more.
     return FixedDateTime.today()
+
+
+@pytest.fixture
+def tax_document(session, entity, currency):
+    """Create persisted tax documents using the existing accounting session."""
+    accounts = [
+        Account(
+            name=name,
+            account_type=kind,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        for name, kind in [
+            ("Bank", Account.AccountType.BANK),
+            ("Sales", Account.AccountType.OPERATING_REVENUE),
+            ("Purchases", Account.AccountType.OPERATING_EXPENSE),
+            ("Tax", Account.AccountType.CONTROL),
+        ]
+    ]
+    session.add_all(accounts)
+    session.flush()
+    bank, sales, purchases, control = accounts
+
+    def create(document_type, lines):
+        document = document_type(
+            narration="Tax summary test",
+            transaction_date=datetime.now(),
+            account_id=bank.id,
+            entity_id=entity.id,
+        )
+        session.add(document)
+        session.flush()
+        taxes = {}
+        for amount, quantity, inclusive, code, rate in lines:
+            if code is not None and code not in taxes:
+                tax = Tax(
+                    name=code,
+                    code=code,
+                    rate=Decimal(rate),
+                    account_id=control.id,
+                    entity_id=entity.id,
+                )
+                session.add(tax)
+                session.flush()
+                taxes[code] = tax
+            line = LineItem(
+                narration="Tax summary line",
+                account_id=(purchases if document_type is CashPurchase else sales).id,
+                amount=Decimal(amount),
+                quantity=Decimal(quantity),
+                tax_inclusive=inclusive,
+                tax_id=taxes[code].id if code is not None else None,
+                entity_id=entity.id,
+            )
+            session.add(line)
+            session.flush()
+            document.line_items.add(line)
+        session.flush()
+        return document, control
+
+    return create
+
+

@@ -107,13 +107,19 @@ class IncomeStatement(FinancialStatement):
 
         """
         # pylint: enable=line-too-long
+        # L8: full_balance=False, matching the income statement's own use
+        # in __init__. The two statements must agree on net profit; with
+        # True here they could disagree if income statement accounts ever
+        # carried opening balances (Balance.validate rejects those today,
+        # so the value is unchanged, but the agreement no longer relies
+        # on that guard).
         return (
             Account.section_balances(
                 session,
                 IncomeStatement.Accounts,
                 start_date,
                 end_date,
-                True,
+                False,
             )["closing"]
             * -1
         )

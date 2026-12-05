@@ -340,7 +340,11 @@ def test_balance_stays_in_its_period_when_edited(session, freeze_today):
 
     assert balance.reporting_period_id == period_id
     assert account.opening_balance(session, year - 1) == 50
-    assert account.opening_balance(session, year) == 0
+    # M8: an outstanding Balance entered in an earlier period is carried
+    # into later periods' opening balances, so it is 50 here, not 0. What
+    # "stays in its period" means is the reporting_period_id, asserted
+    # above, not invisibility in later openings.
+    assert account.opening_balance(session, year) == 50
 
 
 def test_balance_stays_in_its_period_when_recycled(session, freeze_today):

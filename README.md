@@ -71,10 +71,15 @@ session.commit() # This automatically sets up a Reporting Period for the Entity
 currency = Currency(name="US Dollars", code="USD", entity_id=entity.id)
 session.add(currency)
 session.commit()
+
+entity.currency_id = currency.id # the Entity's reporting currency
+session.commit()
 ```
 The session stays open for the rest of this guide. In an application, close it when you're done, for example by using `with get_session(engine) as session:` around the work.
 
 The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
+
+An Entity reports in one currency unless `multi_currency` is set on it. While it is not set, creating an Account in a currency other than the reporting currency is refused, and the reports refuse to add accounts in different currencies together. There is no conversion: amounts in another currency belong to an Entity that reports in that currency, or to a multi-currency Entity whose reports still refuse mixed sums.
 
 Next we'll setup the chart of Accounts.
 
@@ -501,7 +506,25 @@ session.commit()
 
 Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
 
-Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so widen their columns yourself:
+Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
+
+```sql
+-- PostgreSQL
+ALTER TABLE assignment ALTER COLUMN amount TYPE DECIMAL(19, 4);
+ALTER TABLE balance ALTER COLUMN amount TYPE DECIMAL(19, 4);
+ALTER TABLE ledger ALTER COLUMN amount TYPE DECIMAL(19, 4);
+ALTER TABLE line_item ALTER COLUMN quantity TYPE DECIMAL(19, 4);
+ALTER TABLE line_item ALTER COLUMN amount TYPE DECIMAL(19, 4);
+ALTER TABLE transaction ALTER COLUMN main_account_amount TYPE DECIMAL(19, 4);
+
+-- MySQL and MariaDB
+ALTER TABLE assignment MODIFY amount DECIMAL(19, 4);
+ALTER TABLE balance MODIFY amount DECIMAL(19, 4);
+ALTER TABLE ledger MODIFY amount DECIMAL(19, 4);
+ALTER TABLE line_item MODIFY quantity DECIMAL(19, 4);
+ALTER TABLE line_item MODIFY amount DECIMAL(19, 4);
+ALTER TABLE transaction MODIFY main_account_amount DECIMAL(19, 4);
+```
 
 ```python
 from python_accounting.config import config

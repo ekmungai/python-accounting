@@ -162,7 +162,10 @@ def test_repair_restores_a_rolled_over_entity(
     session.add(Entity(name="Unrelated"))
     session.commit()
     assert entity.reporting_period_id == running.id
-    assert bank.closing_balance(session) == 0
+    # M8: the Balance is outstanding as at March whatever period it is
+    # attached to, so the closing balance is 50 even before the repair.
+    # The repair changes the Balance's period, not its outstanding amount.
+    assert bank.closing_balance(session) == 50
 
     sale = CashSale(
         narration="Sale in March",
@@ -178,7 +181,9 @@ def test_repair_restores_a_rolled_over_entity(
     findings = find(session)
     assert len(findings.periods) == 1
     assert len(findings.balances) == 1
-    assert bank.closing_balance(session) == 0  # nothing changes until repaired
+    # M8: the closing balance is 50 before the repair too (see above);
+    # nothing about the outstanding amount changes until it is cleared.
+    assert bank.closing_balance(session) == 50  # nothing changes until repaired
     assert repair(session, findings) == 2
     # Explicit commit: repair no longer commits the session.
     session.commit()
@@ -251,7 +256,11 @@ def test_balance_of_a_begun_period_is_found_by_when_it_was_created(
 
     assert balance.reporting_period_id == running.id
     assert correct.reporting_period_id == early.id
-    assert bank.closing_balance(session) == 50
+    # M8: both Balances are still outstanding as at August, so the closing
+    # balance stays 100 after the repair. The repair moves `balance` to the
+    # running period but does not clear it; under the old period-scoped
+    # opening balance this read 50, which hid the outstanding amount.
+    assert bank.closing_balance(session) == 100
 
 
 def test_closed_period_blocks_repair(

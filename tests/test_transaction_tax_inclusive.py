@@ -8,67 +8,6 @@ from python_accounting.models import Account, Balance, Ledger, LineItem, Tax
 from python_accounting.transactions import CashPurchase, CashSale
 
 
-@pytest.fixture
-def tax_document(session, entity, currency):
-    """Create persisted tax documents using the existing accounting session."""
-    accounts = [
-        Account(
-            name=name,
-            account_type=kind,
-            currency_id=currency.id,
-            entity_id=entity.id,
-        )
-        for name, kind in [
-            ("Bank", Account.AccountType.BANK),
-            ("Sales", Account.AccountType.OPERATING_REVENUE),
-            ("Purchases", Account.AccountType.OPERATING_EXPENSE),
-            ("Tax", Account.AccountType.CONTROL),
-        ]
-    ]
-    session.add_all(accounts)
-    session.flush()
-    bank, sales, purchases, control = accounts
-
-    def create(document_type, lines):
-        document = document_type(
-            narration="Tax summary test",
-            transaction_date=datetime.now(),
-            account_id=bank.id,
-            entity_id=entity.id,
-        )
-        session.add(document)
-        session.flush()
-        taxes = {}
-        for amount, quantity, inclusive, code, rate in lines:
-            if code is not None and code not in taxes:
-                tax = Tax(
-                    name=code,
-                    code=code,
-                    rate=Decimal(rate),
-                    account_id=control.id,
-                    entity_id=entity.id,
-                )
-                session.add(tax)
-                session.flush()
-                taxes[code] = tax
-            line = LineItem(
-                narration="Tax summary line",
-                account_id=(purchases if document_type is CashPurchase else sales).id,
-                amount=Decimal(amount),
-                quantity=Decimal(quantity),
-                tax_inclusive=inclusive,
-                tax_id=taxes[code].id if code is not None else None,
-                entity_id=entity.id,
-            )
-            session.add(line)
-            session.flush()
-            document.line_items.add(line)
-        session.flush()
-        return document, control
-
-    return create
-
-
 @pytest.mark.parametrize("document_type", [CashSale, CashPurchase])
 @pytest.mark.parametrize(
     "amount,quantity,inclusive,rate,expected_tax,expected_amount",
@@ -151,20 +90,37 @@ def test_transaction_tax_without_taxes(tax_document, lines):
     assert type(document.tax["total"]) is int
 
 
-def test_transaction_tax_retains_unrounded_precision(tax_document):
+def test_transaction_tax_is_quantized_to_configured_scale(tax_document):
+    """M6: the tax total is quantized to the configured scale (ROUND_HALF_UP).
+
+    This replaces test_transaction_tax_retains_unrounded_precision, which
+    pinned the bug: the unrounded 28-digit total
+    Decimal("9.09090909090909090909090909") disagreed with the stored tax
+    ledgers (Decimal("9.0909")) by up to half of 0.0001 per line. The
+    summary now reports the same quantized value the ledgers store.
+    """
     document, _ = tax_document(CashSale, [("100", "1", True, "GST", "10")])
-    with localcontext() as context:
-        context.prec = 28
-        expected = Decimal("9.09090909090909090909090909")
-        assert document.tax["total"] == expected
-        assert document.tax["taxes"]["GST"]["amount"] == expected
+    expected = Decimal("9.0909")
+    assert document.tax["total"] == expected
+    assert document.tax["taxes"]["GST"]["amount"] == expected
 
 
-def test_transaction_tax_preserves_exclusive_decimal_order(tax_document):
+def test_transaction_tax_is_independent_of_caller_context(tax_document):
+    """M6: the same tax computation returns the same result under any caller
+    Decimal context, because it runs inside the explicit tax context.
+
+    This replaces test_transaction_tax_preserves_exclusive_decimal_order,
+    which pinned the dependence: under a caller localcontext of precision
+    6 the same exclusive-tax computation returned Decimal("1.71163").
+    The quantized result is now Decimal("1.7116") under precision 6 and
+    under precision 28 alike (11.11 * 2.125 * 7.25 / 100 = 1.711634375,
+    ROUND_HALF_UP to 4 places).
+    """
     document, _ = tax_document(CashSale, [("11.11", "2.125", False, "TAX", "7.25")])
-    with localcontext() as context:
-        context.prec = 6
-        assert document.tax["total"] == Decimal("1.71163")
+    for precision in (6, 28):
+        with localcontext() as context:
+            context.prec = precision
+            assert document.tax["total"] == Decimal("1.7116")
 
 
 def test_transaction_tax_with_flushed_integer_rate(session, tax_document):

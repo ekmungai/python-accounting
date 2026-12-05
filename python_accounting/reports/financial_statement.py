@@ -11,9 +11,30 @@ Represents an abstraction of a financial statement according to IFRS/GAAP.
 """
 from datetime import datetime
 from enum import StrEnum
+from sqlalchemy import select
 from sqlalchemy.orm.session import Session
 from python_accounting.config import config as configuration
+from python_accounting.exceptions import MixedCurrencyError
 from python_accounting.models import Account
+
+
+def check_single_currency(session: Session) -> None:
+    """
+    Refuse to report on an Entity whose accounts carry more than one
+    currency (M10). The library has no exchange-rate source and no
+    conversion, so a report that added the figures together would present
+    unlike amounts as one total. The error names the currencies involved.
+    """
+    currencies = sorted(
+        {
+            account.currency.code
+            for account in session.scalars(
+                select(Account).filter(Account.entity_id == session.entity.id)
+            ).all()
+        }
+    )
+    if len(currencies) > 1:
+        raise MixedCurrencyError(currencies)
 
 
 # pylint: disable=too-few-public-methods
@@ -41,6 +62,10 @@ class FinancialStatement:
 
     def __init__(self, session: Session) -> None:
         self.session = session
+        # M10: every report refuses a multi-currency entity up front (see
+        # check_single_currency); section_balances refuses per call as well,
+        # so direct callers get the same refusal.
+        check_single_currency(session)
         self.title = configuration.reports[self.config]["title"]
 
         # Financial Statement Sections

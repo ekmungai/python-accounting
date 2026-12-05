@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from python_accounting.models import Ledger, LineItem, Transaction, Balance, Assignment, Tax
+from python_accounting.models import Ledger, LineItem, Transaction, Balance, Assignment
 
 SCRIPT = """
 from python_accounting.config import config
@@ -31,8 +31,8 @@ def _run(precision) -> subprocess.CompletedProcess:
     )
 
 
-def test_default_precision_is_unchanged():
-    """Without configuration the amount columns keep 13 digits with 4 decimals."""
+def test_default_precision_is_19_digits():
+    """Without configuration the amount columns hold 19 digits with 4 decimals."""
     for column in (
         Ledger.amount,
         LineItem.amount,
@@ -41,7 +41,7 @@ def test_default_precision_is_unchanged():
         Balance.amount,
         Assignment.amount,
     ):
-        assert (column.type.precision, column.type.scale) == (13, 4)
+        assert (column.type.precision, column.type.scale) == (19, 4)
 
 
 def test_configured_precision_applies_to_amounts():

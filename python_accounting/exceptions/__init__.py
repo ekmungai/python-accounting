@@ -447,3 +447,43 @@ class UnverifiedLedgersError(AccountingExeption):
             f" (ids {listed}{more}). Nothing was re-hashed."
         )
         super().__init__()
+
+
+class MixedCurrencyError(AccountingExeption):
+    """
+    Accounts in different currencies cannot be summed without conversion.
+
+    Args:
+        currencies (list): The currency codes that would have been summed.
+    """
+
+    def __init__(self, currencies) -> None:
+        self.message = (
+            "Cannot sum accounts in different currencies: "
+            + ", ".join(sorted(currencies))
+            + ". Convert the accounts to a single reporting currency first."
+        )
+        super().__init__()
+
+
+class ForeignCurrencyAccountError(AccountingExeption):
+    """
+    An Account in a currency other than the Entity's reporting currency
+    cannot be created while the Entity is not multi-currency (M10).
+
+    Args:
+        entity_name (str): The name of the Entity.
+        reporting_currency (str): The code of the Entity's reporting
+            currency.
+        account_currency (str): The code of the currency the Account
+            was being created in.
+    """
+
+    def __init__(self, entity_name, reporting_currency, account_currency) -> None:
+        self.message = (
+            f"{entity_name} reports in {reporting_currency} and is not "
+            f"multi-currency, so an Account in {account_currency} cannot "
+            "be created for it. Set multi_currency on the Entity to allow "
+            "Accounts in other currencies."
+        )
+        super().__init__()

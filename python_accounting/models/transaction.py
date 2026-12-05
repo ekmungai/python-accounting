@@ -145,6 +145,23 @@ class Transaction(IsolatingMixin, Recyclable):
             f"Transaction ledgers cannot be {'Removed' if is_remove else 'Added'} manually."
         )
 
+    def _line_tax_amounts(self) -> tuple:
+        """
+        The quantized tax total and per-line tax amounts for this Transaction.
+
+        Tax on every line is computed inside the explicit tax context and
+        quantized to the configured scale with ROUND_HALF_UP (see
+        python_accounting.utils.rounding.line_tax_amounts), so the summary
+        here and the tax ledgers posted by Ledger._post_simple use the same
+        amounts and the lines sum exactly to the total.
+        """
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            line_tax_amounts_for_items,
+        )
+
+        lines = list(self.line_items)
+        return line_tax_amounts_for_items(lines), lines
+
     @property
     def tax(self) -> dict:
         """
@@ -152,33 +169,28 @@ class Transaction(IsolatingMixin, Recyclable):
             - taxes (dict): The taxes applied to the Transaction and their amounts.
             - amount (str): The total tax applied to the Transaction.
         """
+        if not any(line_item.tax_id for line_item in self.line_items):
+            return {"total": 0, "taxes": {}}
+        (total, amounts), lines = self._line_tax_amounts()
         taxes = {}
-        total = 0
-        for line_item in iter(self.line_items):
-            if line_item.tax_id:
-                if line_item.tax_inclusive:
-                    gross = line_item.amount * line_item.quantity
-                    amount = gross - (gross / (1 + line_item.tax.rate / Decimal("100")))
-                else:
-                    amount = (
-                        line_item.tax.rate * line_item.amount * line_item.quantity / 100
-                    )
-                total += amount
-                if (
-                    line_item.tax.code
-                    in taxes.keys()  # pylint: disable=consider-iterating-dictionary
-                ):
-                    taxes[line_item.tax.code]["amount"] += amount
-                else:
-                    taxes.update(
-                        {
-                            line_item.tax.code: {
-                                "name": line_item.tax.name,
-                                "rate": f"{round(line_item.tax.rate, 2)}%",
-                                "amount": amount,
-                            }
+        for line_item, amount in zip(lines, amounts):
+            if not line_item.tax_id:
+                continue
+            if (
+                line_item.tax.code
+                in taxes.keys()  # pylint: disable=consider-iterating-dictionary
+            ):
+                taxes[line_item.tax.code]["amount"] += amount
+            else:
+                taxes.update(
+                    {
+                        line_item.tax.code: {
+                            "name": line_item.tax.name,
+                            "rate": f"{round(line_item.tax.rate, 2)}%",
+                            "amount": amount,
                         }
-                    )
+                    }
+                )
         return {"total": total, "taxes": taxes}
 
     @property
@@ -189,16 +201,27 @@ class Transaction(IsolatingMixin, Recyclable):
     @property
     def amount(self) -> Decimal:
         """The amount of the Transaction."""
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
 
-        return sum(
-            l.amount * l.quantity
-            + (
-                (l.amount * l.quantity * l.tax.rate / 100)
-                if l.tax_id and not l.tax_inclusive
-                else 0
+        if not self.line_items:
+            # No line items: int 0, as today. Returning Decimal(0) here is
+            # the L3 fix (fix/decimal-zero-totals), not this branch.
+            return 0
+        (_, amounts), lines = self._line_tax_amounts()
+        tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
+        return money_quantize(
+            sum(
+                l.amount * l.quantity
+                + (
+                    tax_by_line[id(l)]
+                    if l.tax_id and not l.tax_inclusive
+                    else 0
+                )
+                for l in iter(self.line_items)
+                if l.credited != self.credited
             )
-            for l in iter(self.line_items)
-            if l.credited != self.credited
         )
 
     def __repr__(self) -> str:

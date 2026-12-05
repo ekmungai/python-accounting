@@ -122,7 +122,10 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         balances = {"debits": 0, "credits": 0, "accounts": []}
         year = session.entity.reporting_period.calendar_year if not year else year
 
-        for account in session.scalars(select(Account)).all():
+        # L5: explicit entity filter; see Account.section_balances.
+        for account in session.scalars(
+            select(Account).filter(Account.entity_id == session.entity.id)
+        ).all():
             balance = account.opening_balance(session, year)
             if balance != 0:
                 balances["accounts"].append(account)

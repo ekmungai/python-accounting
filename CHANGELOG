@@ -14,11 +14,25 @@
   explicit timestamp at construction that is naive or not UTC is
   rejected with a `ValueError`. Existing rows hold the local times
   they were written with; see Upgrading.
+- The default `amount_precision` rises from 13 to 19 digits, so new
+  tables hold 15 integer digits and amounts well past one billion.
+  Existing tables keep their 13-digit columns, because `create_all`
+  does not alter them; the README's Configuration section has the
+  widening SQL for PostgreSQL and MySQL. Hashes are unchanged: the
+  hash input does not depend on the column precision.
+- `Entity.multi_currency` is now enforced. While it is False and the
+  Entity has a reporting currency set (`currency_id`), creating an
+  Account in another currency is refused with
+  `ForeignCurrencyAccountError`. An Entity with no reporting currency
+  set behaves as before. Reports also refuse to add accounts in
+  different currencies together, at statement level as well as per
+  section, raising `MixedCurrencyError` naming the currencies. There
+  is still no conversion.
 
 ### Added
 
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
-- `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 13, so amounts below one billion, as before, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
+- `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 19, so 15 integer digits, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
 - `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53). It also records each record's predecessor in `previous_hash_id`, under either chain the previous Ledger of the same Entity, as posting stores it, and NULL for an Entity's first.
 - Each Ledger now records the id of the previous Ledger of the same Entity in a new `previous_hash_id` column, so the chain link is stored rather than re-derived on every read.
 - `python_accounting.utils.ledger_verification.verify_ledger(session)`, a library-level verification walk over each Entity's Ledger hash chain. It returns one `LedgerMismatch` per bad Ledger — the Ledger id, the Entity, and the expected versus stored hash — and flags NULL hashes and broken predecessor links. An empty list means the chain verifies. Run it explicitly after a restore, before a close, or on a schedule; it is not run on every read or commit.
@@ -79,7 +93,7 @@
 
 - Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
 - `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
-- `amount_precision`: `create_all` does not alter existing tables, so widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself.
+- `amount_precision`: the default is now 19 digits. `create_all` does not alter existing tables, so tables created with the old 13-digit default keep 13-digit columns until you widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself; the README's Configuration section has the SQL.
 - `create_all` does not add indexes to existing tables. On an existing database, run once (SQLite, PostgreSQL, MySQL and MariaDB):
   ```sql
   CREATE INDEX ix_ledger_entity_id_id ON ledger (entity_id, id);
