@@ -11,11 +11,11 @@ accounting specific behavior. It also provides custom methods specific to accoun
 
 """
 
-from datetime import datetime
-from sqlalchemy import select
+from datetime import datetime, timezone
+from sqlalchemy import select, update
 from sqlalchemy.orm import Mapped
 
-from python_accounting.models import Recycled, Entity, Assignment
+from python_accounting.models import Recycled, Entity, Assignment, Ledger
 from python_accounting.exceptions import SessionEntityError
 
 
@@ -44,6 +44,9 @@ class SessionOverridesMixin:
     def delete(self, instance) -> bool:
         """Overrides the sqlalchemy delete method to enable model recycling.
 
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+
         Args:
             instance (`DeclarativeBase`): The model instance.
 
@@ -62,7 +65,7 @@ class SessionOverridesMixin:
 
         if isinstance(instance, Entity) and instance.id == self.entity.id:
             raise SessionEntityError
-        instance.deleted_at = instance.updated_at = datetime.now()
+        instance.deleted_at = instance.updated_at = datetime.now(timezone.utc)
 
         self.add(
             Recycled(
@@ -70,11 +73,13 @@ class SessionOverridesMixin:
                 entity_id=self.entity.id,
             )
         )
-        self.commit()
         return True
 
     def restore(self, instance) -> bool:
         """Restore a deleted/recycled model instance.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
 
         Args:
             instance (`DeclarativeBase`): The model instance.
@@ -89,13 +94,15 @@ class SessionOverridesMixin:
 
         recycled = instance.history[-1]
         instance.deleted_at = None
-        instance.updated_at = recycled.restored_at = datetime.now()
-        self.commit()
+        instance.updated_at = recycled.restored_at = datetime.now(timezone.utc)
         return True
 
     def destroy(self, instance) -> bool:
         """Mark a model instance as destroyed, i.e. permanently delete.
 
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+
         Args:
             instance (`DeclarativeBase`): The model instance.
 
@@ -104,14 +111,22 @@ class SessionOverridesMixin:
 
         """
 
-        instance.destroyed_at = instance.updated_at = datetime.now()
+        instance.destroyed_at = instance.updated_at = datetime.now(timezone.utc)
 
-        self.commit()
         return True
 
     def erase(self, instance) -> bool:
         """Completely remove an instance from the database.
 
+        Erasing a Ledger re-links the chain: every later Ledger of
+        the same Entity is rehashed against its new predecessor, in
+        id order, so the chain stays verifiable. Erasing the chain
+        head leaves the next Ledger as the new head with no
+        predecessor. Refusing the erase while successors exist was
+        considered and not chosen; the re-link keeps the chain
+        verifiable instead. The Ledger path flushes but does not
+        commit; the caller owns the transaction and must commit.
+
         Args:
             instance (`DeclarativeBase`): The model instance.
 
@@ -119,5 +134,32 @@ class SessionOverridesMixin:
             True.
 
         """
+        if isinstance(instance, Ledger):
+            connection = self.connection()
+            new_predecessor_id = instance.previous_hash_id
+            successors = (
+                self.scalars(
+                    select(Ledger)
+                    .where(Ledger.entity_id == instance.entity_id)
+                    .where(Ledger.id > instance.id)
+                    .order_by(Ledger.id)
+                    .execution_options(ignore_isolation=True, include_deleted=True)
+                ).all()
+            )
+            # Point the immediate successor at the new predecessor
+            # before deleting, so the foreign key stays valid.
+            if successors:
+                connection.execute(
+                    update(Ledger)
+                    .where(Ledger.id == successors[0].id)
+                    .values(previous_hash_id=new_predecessor_id)
+                )
+            super().delete(instance)
+            self.flush()
+            # Rehash every successor in id order against its new
+            # predecessor (each one's hash takes its predecessor's
+            # hash as input, so the whole tail changes).
+            Ledger.rehash_from(connection, instance.entity_id, successors[0].id)
+            return True
         super().delete(instance)
         return True

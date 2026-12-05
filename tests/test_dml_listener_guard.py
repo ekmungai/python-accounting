@@ -1,0 +1,123 @@
+"""Core DML issued through an AccountingSession must not crash in the
+entity filter listener (N1).
+
+The ``do_orm_execute`` listener reads
+``execute_state.statement.column_descriptions`` without checking the
+statement kind. Core ``Update`` and ``Delete`` objects have no
+``column_descriptions``, so any Core DML through the session raised
+``AttributeError`` before reaching the database.
+"""
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import delete, select, update
+
+from python_accounting.database.session import get_session
+from python_accounting.models import Account, Currency, Entity, Ledger, LineItem
+from python_accounting.transactions import CashSale
+
+
+def _post_cash_sale(session, bank, sales, amount="100"):
+    """Post a single-line CashSale through the given session; returns it."""
+    document = CashSale(
+        narration="DML guard sale",
+        transaction_date=datetime.now(),
+        account_id=bank.id,
+        entity_id=bank.entity_id,
+    )
+    session.add(document)
+    session.flush()
+    line = LineItem(
+        narration="DML guard line",
+        account_id=sales.id,
+        amount=Decimal(amount),
+        entity_id=bank.entity_id,
+    )
+    session.add(line)
+    session.flush()
+    document.line_items.add(line)
+    session.flush()
+    document.post(session)
+    return document
+
+
+def _accounts(session, currency, entity):
+    bank = Account(
+        name="Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    sales = Account(
+        name="Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([bank, sales])
+    session.flush()
+    return bank, sales
+
+
+def test_core_update_through_session(session, entity, currency):
+    """A Core update through the session completes instead of crashing."""
+    bank, sales = _accounts(session, currency, entity)
+    document = _post_cash_sale(session, bank, sales)
+    session.commit()
+    ledger = session.scalars(
+        select(Ledger).where(Ledger.transaction_id == document.id)
+    ).first()
+
+    session.execute(
+        update(Ledger)
+        .where(Ledger.id == ledger.id)
+        .values(amount=Decimal("100.0000"))
+    )
+    session.commit()
+
+    assert session.get(Ledger, ledger.id).amount == Decimal("100.0000")
+
+
+def test_core_delete_through_session(session, entity, currency):
+    """A Core delete through the session completes instead of crashing."""
+    bank, sales = _accounts(session, currency, entity)
+    document = _post_cash_sale(session, bank, sales)
+    session.commit()
+    ledger = session.scalars(
+        select(Ledger).where(Ledger.transaction_id == document.id)
+    ).first()
+
+    session.execute(delete(Ledger).where(Ledger.id == ledger.id))
+    session.commit()
+
+    assert session.get(Ledger, ledger.id) is None
+
+
+def test_core_select_through_session_still_applies_entity_filter(
+    session, engine, entity, currency
+):
+    """A Core SELECT through the session still sees only its own entity."""
+    bank, sales = _accounts(session, currency, entity)
+    _post_cash_sale(session, bank, sales)
+    session.commit()
+
+    other_session = get_session(engine)
+    other_entity = Entity(name="Other Entity")
+    other_session.add(other_entity)
+    other_session.commit()
+    other_currency = Currency(
+        name="Euros", code="EUR", entity_id=other_entity.id
+    )
+    other_session.add(other_currency)
+    other_session.commit()
+    other_bank, other_sales = _accounts(
+        other_session, other_currency, other_entity
+    )
+    _post_cash_sale(other_session, other_bank, other_sales, amount="50")
+    other_session.commit()
+    other_session.close()
+
+    rows = session.execute(select(Ledger)).scalars().all()
+    assert rows, "the session's own ledgers must be visible"
+    assert {row.entity_id for row in rows} == {entity.id}

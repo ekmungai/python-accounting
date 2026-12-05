@@ -67,6 +67,8 @@ def test_journal_entry_ledgers(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # Tax entries
     assert transaction.ledgers[0].post_account_id == account1.id

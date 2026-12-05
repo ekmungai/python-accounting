@@ -25,6 +25,7 @@ applied.
 
 """
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from sqlalchemy import delete, select, update
 from python_accounting.models import Balance, Entity, Recyclable, ReportingPeriod
 
@@ -141,6 +142,23 @@ def find(session) -> Findings:
     return findings
 
 
+def _touch_updated_at(connection, *ids: int) -> None:
+    """Refresh `updated_at` for Core-written rows.
+
+    Balances, Entities, and Reporting Periods are Recyclable, so
+    their `updated_at` lives on the recyclable table, not on their
+    own tables: a Core update of a row's own columns leaves it
+    stale unless the recyclable table is touched separately.
+    """
+    if not ids:
+        return
+    connection.execute(
+        update(Recyclable.__table__)
+        .where(Recyclable.__table__.c.id.in_(ids))
+        .values(updated_at=datetime.now(timezone.utc))
+    )
+
+
 def _attach(connection, balance: Balance, current_year: int, values: dict) -> None:
     # The default transaction number carries the year of the period
     prefix = f"{balance.account_id}{balance.currency.code}"
@@ -152,6 +170,7 @@ def _attach(connection, balance: Balance, current_year: int, values: dict) -> No
     connection.execute(
         update(table).where(table.c.id == balance.id).values(values)
     )
+    _touch_updated_at(connection, balance.id)
 
 
 def _replace(session, connection, period: ReportingPeriod, previous) -> None:
@@ -167,6 +186,7 @@ def _replace(session, connection, period: ReportingPeriod, previous) -> None:
         .where(periods.c.id == previous.id)
         .values(status=ReportingPeriod.Status.OPEN)
     )
+    _touch_updated_at(connection, entity_id, previous.id)
     # Destroyed rather than recycled, as its period count will be used again
     connection.execute(delete(periods).where(periods.c.id == period.id))
     connection.execute(
@@ -178,6 +198,10 @@ def _replace(session, connection, period: ReportingPeriod, previous) -> None:
 def repair(session, findings: Findings) -> int:
     """
     Repairs the findings, leaving those that are blocked, in one database transaction.
+
+    This function does not commit; the caller owns the transaction and
+    must commit when its unit of work is complete. On error it rolls
+    back and re-raises.
 
     Args:
         session (Session): The accounting session of the Entity.
@@ -211,6 +235,7 @@ def repair(session, findings: Findings) -> int:
                 .where(ReportingPeriod.__table__.c.id == finding.period.id)
                 .values(calendar_year=year - 1)
             )
+            _touch_updated_at(connection, finding.period.id)
             for balance in session.scalars(
                 select(Balance)
                 .where(Balance.reporting_period_id == finding.period.id)
@@ -218,7 +243,6 @@ def repair(session, findings: Findings) -> int:
             ).all():
                 _attach(connection, balance, year, {})
 
-        session.commit()
     except Exception:
         session.rollback()
         raise

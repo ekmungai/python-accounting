@@ -392,6 +392,8 @@ def test_account_closing_balance(session, entity, currency):
     assert transaction.is_posted == False
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assert account1.closing_balance(session) == 65
     assert transaction.is_posted == True
@@ -1310,6 +1312,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # client receipt
     transaction2 = ClientReceipt(
@@ -1335,6 +1339,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -1382,6 +1388,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment2 = Assignment(
         assignment_date=datetime.now(),
@@ -1419,6 +1427,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     statement = client.statement(session, None, None, True)
 
@@ -1532,6 +1542,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # debit note
     transaction2 = DebitNote(
@@ -1561,6 +1573,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -1597,6 +1611,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment2 = Assignment(
         assignment_date=datetime.now(),
@@ -1633,6 +1649,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     statement = supplier.statement(session, None, None, True)
 
