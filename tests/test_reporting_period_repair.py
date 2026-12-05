@@ -24,6 +24,7 @@ from python_accounting.utils import reporting_period_repair as repair_module
 from python_accounting.utils.reporting_period_repair import (
     CLOSED_PERIOD,
     MISSING_PERIOD,
+    REPAIR_CAVEAT,
     find,
     repair,
 )
@@ -376,3 +377,23 @@ def test_year_shift_keeps_balance_with_custom_transaction_no(
     assert custom.transaction_no == "CUSTOM-001"
     assert default.reporting_period_id == period_id
     assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
+
+
+def test_find_prints_the_repair_caveat(  # pylint: disable=unused-argument
+    session, entity, capsys
+):
+    """The find step states that pre-PR #43 Balances may be missed or listed by mistake"""
+
+    find(session)
+
+    assert REPAIR_CAVEAT in capsys.readouterr().out
+
+
+def test_repair_prints_the_repair_caveat(  # pylint: disable=unused-argument
+    session, entity, capsys
+):
+    """The repair step states the same limitation before it applies anything"""
+
+    repair(session, find(session))
+
+    assert REPAIR_CAVEAT in capsys.readouterr().out

@@ -33,6 +33,12 @@ CLOSED_PERIOD = "Reporting Period is closed"
 """(str): Why a finding cannot be repaired: one of its periods is closed."""
 MISSING_PERIOD = "Reporting Period does not exist"
 """(str): Why a finding cannot be repaired: it has no period to move to."""
+REPAIR_CAVEAT = (
+    "Note: Balances created before the PR #43 fix may be missed or listed by mistake, "
+    "because they were matched on created_at, which held the time the application "
+    "started rather than the time they were saved."
+)
+"""(str): Limitation of the repair data, printed whenever the tool runs."""
 
 
 @dataclass
@@ -95,6 +101,7 @@ def find(session) -> Findings:
     Returns:
         Findings: The Reporting Periods and Balances that need repairing.
     """
+    print(REPAIR_CAVEAT)
     entity = session.entity
     findings = Findings()
 
@@ -217,6 +224,7 @@ def repair(session, findings: Findings) -> int:
     Returns:
         int: The number of findings repaired.
     """
+    print(REPAIR_CAVEAT)
     balances = [f for f in findings.balances if f.blocked is None]
     periods = [f for f in findings.periods if f.blocked is None]
 

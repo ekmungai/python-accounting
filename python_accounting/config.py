@@ -13,6 +13,18 @@ hashing and dates configurations. The library only reads the `config` object def
 more extensive custom configurations should change its attributes before the models and reports 
 are imported, rather than create another instance of the class.
 
+Import order matters: configure the `config` object before importing any models or reports. The
+library reads the single `config` object defined in `python_accounting/config.py` and has no reload
+or late-binding mechanism, so importing a model or a report first silently applies the defaults.
+
+```python
+from python_accounting.config import config
+
+config.configure_database("sqlite://")
+
+from python_accounting.models import Entity  # import models and reports only after configuring
+```
+
 """
 import os
 import pathlib
@@ -54,7 +66,9 @@ class Config:
     Configuration for hashing Ledger records to guard against direct database tampering.
     ::
         {
-            salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
+            salt (str): The initial value for the ledger hashing. The default,
+            'hashing salt', is a demonstration value: every deployment must
+            set its own salt, generated rather than guessable.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
             chain (str): How each Ledger record's hash takes in the one before it. 'legacy' (the
             default) uses the record whose id is one less, which can be another kind of record, so
@@ -152,7 +166,8 @@ class Config:
         Configures hashing.
 
         Args:
-            salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
+            salt (str): The initial value for the ledger hashing. The default is a
+            demonstration value; every deployment must set its own.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
             chain (str): 'legacy' or 'entity', see `hashing`. Defaults to 'legacy'.
 
