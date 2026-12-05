@@ -1,3 +1,180 @@
+## Unreleased
+
+### Breaking changes
+
+- The library no longer commits the caller's session. Posting a
+  Transaction (`Ledger.post`), deleting, restoring or destroying a
+  record, setting the Reporting Period, and running
+  `reporting_period_repair.repair` all flush but do not commit; the
+  caller must commit when its unit of work is complete. Callers that
+  relied on the implicit commit must now commit explicitly.
+
+### Added
+
+- The Ledger hash chain is now per-Entity: each Ledger records the id of the previous Ledger of the same Entity in a new `previous_hash_id` column, and the hash is computed from that Ledger's hash (or the configured salt for the first Ledger of an Entity). Only `sha256`, `sha384`, `sha512`, `sha3_256`, and `sha3_512` are accepted as hashing algorithms; any other configured algorithm raises a `ValueError` when a hash is computed.
+- `python_accounting.utils.ledger_verification.rehash_ledgers(session)`, a one-time rehash pass over existing Ledgers (see Upgrading).
+- `python_accounting.utils.ledger_verification.verify_ledger(session)`, a library-level verification walk over each Entity's Ledger hash chain. It returns one `LedgerMismatch` per bad Ledger — the Ledger id, the Entity, and the expected versus stored hash — and flags NULL hashes and broken predecessor links. An empty list means the chain verifies. Run it explicitly after a restore, before a close, or on a schedule; it is not run on every read or commit.
+
+### Fixes
+
+- `Transaction.is_secure` returns False for an unposted Transaction
+  with no Ledgers. `all()` of an empty list previously reported it
+  secure, although there was nothing to verify.
+
+### Changed
+
+- The Ledger hash is now assigned by an AccountingSession-scoped
+  `after_flush` hook instead of a mapper-global `after_insert`
+  listener, and `updated_at` is refreshed by an AccountingSession-scoped
+  `before_flush` hook instead of a mapper-global `before_update`
+  listener. A plain SQLAlchemy Session therefore gets no Ledger hash
+  and no `updated_at` refresh, as the session-listener docstring
+  promises. The `hash` column stays nullable on purpose: a NOT NULL
+  constraint cannot coexist with hashing the row's own id, which
+  exists only after the INSERT. The hash is set in the same flush and
+  transaction that creates the row, so no other transaction ever sees
+  a NULL hash, and the verification walk flags any Ledger with a NULL
+  hash as a failure.
+- `Ledger.get_hash` now hashes the row's own id, the full `transaction_date` (microseconds are no longer truncated), `created_at`, and `updated_at`, and its return annotation is corrected to `str`. Stored hashes from earlier versions no longer verify and must be rehashed (see Upgrading).
+- The hash input also covers the soft-delete state (`deleted_at`,
+  `destroyed_at`), and the hash is recomputed on update and on
+  soft-delete state changes (delete, restore, destroy), so a
+  legitimate change keeps verification passing. Each hash takes its
+  predecessor's hash as input, so changing one row rehashes the
+  rest of its Entity's chain in id order; otherwise the successors'
+  hashes would fail against the changed predecessor. Erasing a
+  Ledger re-links its successors: every later Ledger of the same
+  Entity is rehashed against its new predecessor, in id order. (The
+  one-time rehash in Upgrading covers this input change too; no
+  second rehash is needed.)
+- `created_at` and `updated_at` are now stored as timezone-aware UTC
+  everywhere: every library timestamp is `datetime.now(timezone.utc)`,
+  an explicit timestamp at construction that is naive or not UTC is
+  rejected with a `ValueError`, and `updated_at` is refreshed in the
+  Core write paths as well as the ORM ones (the Ledger tail rehash
+  and the reporting-period repair). Both columns are now
+  `nullable=False` with a server default, so a Core or direct SQL
+  insert that omits them stores a non-NULL value instead of NULL.
+  (The database drops the timezone on storage, so a value read back
+  is naive; its wall time is UTC.) No `ON UPDATE` clause is used:
+  the library refreshes `updated_at` explicitly on every path, and
+  a database-side auto-refresh would change `updated_at` after a
+  hash is computed from it.
+- The MySQL/MariaDB DATETIME(6) migration for existing deployments
+  is now shipped as DDL in the Upgrading note, replacing the manual
+  note from 2.1.0. It alters `created_at` and `updated_at` to
+  DATETIME(6) on every table that carries them, and the remaining
+  datetime columns too — including `transaction_date`,
+  `deleted_at`, and `destroyed_at`, which are hash inputs, so
+  leaving them at DATETIME(0) would keep rounding new rows and
+  failing verification even after the rehash.
+
+### Upgrading
+
+- Timestamps: `created_at` and `updated_at` are now `NOT NULL` with
+  a server default. Existing deployments must add the constraint and
+  the default to the two columns on every table that carries them
+  (`recyclable`, `user`, `recycled`, `assignment`) — `create_all`
+  does not alter existing tables. Backfill any NULLs first, then
+  add the constraint and default. MySQL / MariaDB:
+  ```sql
+  UPDATE recyclable SET created_at = COALESCE(created_at, NOW()), updated_at = COALESCE(updated_at, NOW());
+  UPDATE user SET created_at = COALESCE(created_at, NOW()), updated_at = COALESCE(updated_at, NOW());
+  UPDATE recycled SET created_at = COALESCE(created_at, NOW()), updated_at = COALESCE(updated_at, NOW());
+  UPDATE assignment SET created_at = COALESCE(created_at, NOW()), updated_at = COALESCE(updated_at, NOW());
+  ALTER TABLE recyclable
+    MODIFY created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+  ALTER TABLE user
+    MODIFY created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+  ALTER TABLE recycled
+    MODIFY created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+  ALTER TABLE assignment
+    MODIFY created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+  ```
+  PostgreSQL:
+  ```sql
+  UPDATE recyclable SET created_at = COALESCE(created_at, now()), updated_at = COALESCE(updated_at, now());
+  UPDATE "user" SET created_at = COALESCE(created_at, now()), updated_at = COALESCE(updated_at, now());
+  UPDATE recycled SET created_at = COALESCE(created_at, now()), updated_at = COALESCE(updated_at, now());
+  UPDATE assignment SET created_at = COALESCE(created_at, now()), updated_at = COALESCE(updated_at, now());
+  ALTER TABLE recyclable
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT now(),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT now();
+  ALTER TABLE "user"
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT now(),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT now();
+  ALTER TABLE recycled
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT now(),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT now();
+  ALTER TABLE assignment
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT now(),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT now();
+  ```
+  The live MySQL/Postgres proof of this DDL is PENDING-CODESPACE: it
+  is verified after the merge in a GitHub Codespace against live
+  MySQL and Postgres, not by code read alone.
+- MySQL and MariaDB, existing deployments: `create_all` does not
+  alter existing tables, so change the DATETIME columns to
+  DATETIME(6) (fractional seconds need MySQL 5.6.5+ or MariaDB
+  10.1+). The `created_at` and `updated_at` columns keep the NOT
+  NULL constraint and server default added above; only the type
+  and the default precision change:
+  ```sql
+  ALTER TABLE recyclable
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+  ALTER TABLE user
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+  ALTER TABLE recycled
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+  ALTER TABLE assignment
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+  ```
+  The remaining datetime columns change the same way. This part is
+  not optional decoration: `transaction_date`, `deleted_at`, and
+  `destroyed_at` are hash inputs, so leaving them at DATETIME(0)
+  would keep rounding new rows and failing verification even after
+  the rehash below:
+  ```sql
+  ALTER TABLE ledger
+    MODIFY transaction_date DATETIME(6) NOT NULL;
+  ALTER TABLE recyclable
+    MODIFY deleted_at DATETIME(6) NULL,
+    MODIFY destroyed_at DATETIME(6) NULL;
+  ALTER TABLE transaction
+    MODIFY transaction_date DATETIME(6) NOT NULL;
+  ALTER TABLE balance
+    MODIFY transaction_date DATETIME(6) NOT NULL;
+  ALTER TABLE assignment
+    MODIFY assignment_date DATETIME(6) NOT NULL;
+  ALTER TABLE recycled
+    MODIFY restored_at DATETIME(6) NULL;
+  ```
+  Then rehash: REQUIRED, not optional, for affected databases.
+  Rows already rounded stay rounded, so run the one-time rehash
+  pass from the Ledger hashes note below, which recomputes every
+  hash from the stored values; without it, Transactions affected
+  by the rounding keep failing `is_secure`. The live MySQL proof
+  of this DDL is PENDING-CODESPACE: it is verified after the merge
+  in a GitHub Codespace against live MySQL, not by code read alone.
+- Ledger hashes: the hash input changed, so every stored hash is stale. After upgrading, run the rehash pass once and commit it:
+  ```python
+  from python_accounting.utils.ledger_verification import rehash_ledgers
+  rehash_ledgers(session)
+  session.commit()
+  ```
+  A database that skips the rehash will fail verification on every row. For existing deployments the new column must be added first (`create_all` does not alter existing tables):
+  ```sql
+  ALTER TABLE ledger ADD COLUMN previous_hash_id INTEGER REFERENCES ledger(id);
+  ```
+
 ## 2.1.0 - 2026-10-30
 
 ### Added

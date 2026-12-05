@@ -22,6 +22,7 @@ from sqlalchemy import (
     func,
     UniqueConstraint,
     inspect,
+    select,
 )
 from sqlalchemy.types import DECIMAL
 from python_accounting.mixins import IsolatingMixin
@@ -225,8 +226,36 @@ class Transaction(IsolatingMixin, Recyclable):
         return f"{prefix}{reporting_period.period_count:02}/{next_id:04}"
 
     def is_secure(self, session) -> bool:
-        """Verify that the Transaction's Ledgers have not been tampered with."""
-        return all(l.hash == l.get_hash(session.connection()) for l in self.ledgers)
+        """Verify that the Transaction's Ledgers have not been tampered with.
+
+        An unposted Transaction has no Ledgers and reports False:
+        there is nothing to verify, so it cannot be called secure.
+
+        The Ledgers are queried from the database rather than read
+        from the ``ledgers`` relationship: that collection is cached
+        once loaded, and a Transaction posted in this session can
+        hold a stale empty collection, which the old ``all()`` over
+        the relationship reported as secure. The query applies the
+        same entity and soft-delete filters as the relationship, so
+        it returns the same rows a fresh load would.
+
+        This is a per-Transaction check: it only sees the Ledgers
+        still attached to this Transaction. A Ledger whose
+        ``transaction_id`` was changed drops out of this check, so
+        a whole-Entity check is ``verify_ledger`` in
+        ``python_accounting.utils.ledger_verification``.
+        """
+        # Local import: Ledger is defined after Transaction in
+        # models/__init__.py, so a module-level import is circular.
+        from python_accounting.models import Ledger  # pylint: disable=import-outside-toplevel
+
+        ledgers = session.scalars(
+            select(Ledger).where(Ledger.transaction_id == self.id)
+        ).all()
+        return bool(ledgers) and all(
+            ledger.hash == ledger.get_hash(session.connection())
+            for ledger in ledgers
+        )
 
     def post(self, session) -> None:
         """
@@ -281,7 +310,8 @@ class Transaction(IsolatingMixin, Recyclable):
         return (
             query.filter(Ledger.entry_type == Balance.BalanceType.DEBIT).scalar()
             or 0
-            - query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
+        ) - (
+            query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
             or 0
         )
 

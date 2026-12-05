@@ -76,6 +76,8 @@ def test_assignment_entity(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -158,6 +160,8 @@ def test_assignment_validation(session, entity, currency):
     session.flush()
 
     transaction1.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     transaction2 = ClientReceipt(
         narration="Test transaction one",
@@ -182,6 +186,8 @@ def test_assignment_validation(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -261,6 +267,8 @@ def test_assignment_validation(session, entity, currency):
 
     session.expunge(assignment)
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.transaction_id = transaction3.id
 
@@ -296,6 +304,8 @@ def test_assignment_validation(session, entity, currency):
     session.add(transaction4)
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction4.id
 
@@ -326,6 +336,8 @@ def test_assignment_validation(session, entity, currency):
     transaction5.line_items.add(line_item5)
     session.add(transaction5)
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction5.id
 
@@ -364,6 +376,8 @@ def test_assignment_validation(session, entity, currency):
     transaction6.line_items.add(line_item6)
     session.add(transaction6)
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction1.id
     assignment.amount = 40
@@ -407,6 +421,8 @@ def test_assignment_validation(session, entity, currency):
     transaction7.line_items.add(line_item7)
     session.add(transaction7)
     transaction7.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     session.add(
         Assignment(
@@ -454,6 +470,8 @@ def test_assignment_validation(session, entity, currency):
     transaction8.line_items.add(line_item8)
     session.add(transaction8)
     transaction8.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     session.add(
         Assignment(
@@ -487,6 +505,8 @@ def test_assignment_validation(session, entity, currency):
     transaction9.line_items.add(line_item9)
     session.add(transaction9)
     transaction9.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -560,6 +580,8 @@ def test_bulk_assignment(session, entity, currency):
     session.flush()
 
     invoice.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     receipt = ClientReceipt(
         narration="Client Receipt",
@@ -584,6 +606,8 @@ def test_bulk_assignment(session, entity, currency):
     session.flush()
 
     receipt.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     receipt.bulk_assign(session)
 
