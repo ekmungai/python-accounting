@@ -59,11 +59,11 @@ EQUITY.account_code = 9000 # 9000 - 9999
 OPERATING_REVENUE.label = "Operating Revenue"
 OPERATING_REVENUE.account_code = 11000 # 11000 - 11999
 
-OPERATING_EXPENSE.label = "Operating Expense"
+OPERATING_EXPENSE.label = "Cost of Sales"
 OPERATING_EXPENSE.account_code = 12000 # 12000 - 12999
 
-# Income Statement: Non Operations Accounts
-NON_OPERATING_REVENUE.label = "Non Operating Revenue"
+# Income Statement: Other Income and Operating Expenses Accounts
+NON_OPERATING_REVENUE.label = "Other Income"
 NON_OPERATING_REVENUE.account_code = 13000 # 13000 - 13999
 
 DIRECT_EXPENSE.label = "Direct Expense"
@@ -125,6 +125,7 @@ income_statement.title = "Income Statement"
 balance_sheet.title = "Balance Sheet"
 cashflow_statement.title = "Cashflow Statement"
 trial_balance.title = "Trial Balance"
+statement_of_changes_in_equity.title = "Statement of Changes in Equity"
 
 [reports.aging_schedule_brackets] # bracket label = max age 
 "current" = 30
@@ -138,17 +139,17 @@ trial_balance.title = "Trial Balance"
 OPERATING_REVENUES.label = "Operating Revenues" 
 OPERATING_REVENUES.account_types = ["OPERATING_REVENUE"]
 
-NON_OPERATING_REVENUES.label = "Non Operating Revenues"
+NON_OPERATING_REVENUES.label = "Other Income"
 NON_OPERATING_REVENUES.account_types = ["NON_OPERATING_REVENUE"]
 
-OPERATING_EXPENSES.label = "Operating Expenses"
+OPERATING_EXPENSES.label = "Cost of Sales"
 OPERATING_EXPENSES.account_types = ["OPERATING_EXPENSE"]
 
-NON_OPERATING_EXPENSES.label = "Non Operating Expenses"
+NON_OPERATING_EXPENSES.label = "Operating Expenses"
 NON_OPERATING_EXPENSES.account_types = ["DIRECT_EXPENSE", "OVERHEAD_EXPENSE", "OTHER_EXPENSE"]
 
 [reports.income_statement.results]
-TOTAL_REVENUE = "Total Revenue"
+TOTAL_REVENUE = "Gross Profit plus Other Income"
 GROSS_PROFIT = "Gross Profit"
 TOTAL_EXPENSES = "Total Expenses"
 NET_PROFIT = "Net Profit"
@@ -164,9 +165,31 @@ LIABILITIES.account_types = ["NON_CURRENT_LIABILITY", "CONTROL", "CURRENT_LIABIL
 EQUITY.label = "Equity" 
 EQUITY.account_types = ["EQUITY", "RECONCILIATION"]
 
+[reports.balance_sheet.classification]
+# Current and non-current subtotals (IAS 1): the account types in each
+# group. CONTROL (tax) accounts are current liabilities.
+current_assets = ["INVENTORY", "BANK", "CURRENT_ASSET", "RECEIVABLE"]
+non_current_assets = ["NON_CURRENT_ASSET", "CONTRA_ASSET"]
+current_liabilities = ["CONTROL", "CURRENT_LIABILITY", "PAYABLE"]
+non_current_liabilities = ["NON_CURRENT_LIABILITY"]
+
 [reports.balance_sheet.results]
+CURRENT_ASSETS = "Total Current Assets"
+NON_CURRENT_ASSETS = "Total Non-Current Assets"
+CURRENT_LIABILITIES = "Total Current Liabilities"
+NON_CURRENT_LIABILITIES = "Total Non-Current Liabilities"
 NET_ASSETS = "Net Assets"
 TOTAL_EQUITY = "Total Equity"
+
+
+[reports.statement_of_changes_in_equity.sections]
+EQUITY.label = "Equity"
+EQUITY.account_types = ["EQUITY", "RECONCILIATION"]
+
+[reports.statement_of_changes_in_equity.results]
+OPENING_BALANCE = "Opening Balance"
+NET_PROFIT = "Net Profit for the Period"
+CLOSING_BALANCE = "Closing Balance"
 
 
 [reports.cashflow_statement.sections]

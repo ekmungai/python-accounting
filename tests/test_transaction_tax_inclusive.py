@@ -92,8 +92,18 @@ def test_transaction_tax_aggregates_mixed_lines(tax_document, session):
 @pytest.mark.parametrize("lines", [[], [("100", "2.5", True, None, None)]])
 def test_transaction_tax_without_taxes(tax_document, lines):
     document, _ = tax_document(CashSale, lines)
-    assert document.tax == {"total": 0, "taxes": {}}
-    assert type(document.tax["total"]) is int
+    # L3: the tax total with no taxes is Decimal(0), matching the
+    # Decimal annotation on the amount property, not int 0.
+    assert document.tax == {"total": Decimal(0), "taxes": {}}
+    assert type(document.tax["total"]) is Decimal
+
+
+def test_empty_transaction_amount_is_decimal_zero(tax_document):
+    """L3: a transaction with no line items has a Decimal(0) amount,
+    with the Decimal type, not int 0."""
+    document, _ = tax_document(CashSale, [])
+    assert document.amount == Decimal(0)
+    assert type(document.amount) is Decimal
 
 
 def test_transaction_tax_is_quantized_to_configured_scale(tax_document):

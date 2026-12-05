@@ -149,8 +149,10 @@ def test_contribution_compound_journal_same_account_both_sides(
         main_account_amount=60,
         compound=True,
     )
-    session.add(transaction)
-    session.commit()
+    # L6: the compound balance check runs even with no line items, so
+    # the entry cannot be committed before its line items exist. The
+    # line items are persisted first and attached to the entry before
+    # it is added to the session.
     credit_line = LineItem(
         narration="Credit line",
         account_id=shared.id,
@@ -168,7 +170,7 @@ def test_contribution_compound_journal_same_account_both_sides(
     session.flush()
     transaction.line_items.update([credit_line, debit_line])
     session.add(transaction)
-    session.flush()
+    session.commit()
     transaction.post(session)
 
     # Hand-calculated: shared carries a debit of 40 and a credit of 100,

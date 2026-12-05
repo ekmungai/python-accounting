@@ -82,10 +82,13 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
             debit_amounts, credit_amounts = self.get_compound_entries()
 
-            if (
-                sum(d[1] for d in debit_amounts) != sum(c[1] for c in credit_amounts)
-                and len(self.line_items) > 0
-            ):
+            # L6: the balance check runs regardless of line item count. A
+            # compound journal with a main account amount and zero line
+            # items has a debit total of 0 against a nonzero credit total
+            # (or the reverse), so it is unbalanced; the old
+            # `len(self.line_items) > 0` guard let it pass validation,
+            # and only posting blocked it (MissingLineItemError).
+            if sum(d[1] for d in debit_amounts) != sum(c[1] for c in credit_amounts):
                 raise UnbalancedTransactionError
 
         super().validate(session)

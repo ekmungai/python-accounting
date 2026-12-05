@@ -87,8 +87,9 @@ def _document(session, document_type, account, lines, date=None, **kwargs):
         entity_id=account.entity_id,
         **kwargs,
     )
-    session.add(document)
-    session.flush()
+    # The line items are persisted and attached before the document
+    # is added: a compound Journal Entry with a main account amount
+    # and no line items yet is unbalanced and fails validation (L6).
     items = []
     for line in lines:
         line_account, amount = line[0], line[1]
@@ -103,6 +104,7 @@ def _document(session, document_type, account, lines, date=None, **kwargs):
     session.add_all(items)
     session.flush()
     document.line_items.update(items)
+    session.add(document)
     session.flush()
     document.post(session)
     session.commit()

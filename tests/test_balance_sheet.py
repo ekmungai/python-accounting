@@ -7,9 +7,15 @@
 
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
+import pytest
+from python_accounting.exceptions import (
+    MissingReportingPeriodError,
+    MixedCurrencyError,
+)
 from python_accounting.reports import BalanceSheet
 from python_accounting.models import (
     Account,
+    Currency,
     Tax,
     LineItem,
     Transaction,
@@ -260,3 +266,92 @@ def test_balance_sheet(session, entity, currency):
     assert statement.result_amounts["TOTAL_EQUITY"] == 207
 
     print(statement)
+
+
+@pytest.mark.usefixtures("entity", "currency")
+def test_balance_sheet_error_case(session):
+    """M19: a balance sheet for a date with no reporting period raises
+    instead of rendering. The entity has a reporting period only for
+    the current year, so June 1999 has none."""
+    with pytest.raises(MissingReportingPeriodError):
+        BalanceSheet(session, end_date=datetime(1999, 6, 30))
+
+
+def test_balance_sheet_empty_period(session, entity, currency):
+    """M19: a period with accounts but no postings renders zeros, not
+    an error. The bank account's opening balance is zero and its
+    statement opens and closes at zero, so the empty period is
+    consistent, not just empty."""
+    bank = Account(
+        name="test account one",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="test account two",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([bank, revenue])
+    session.commit()
+
+    statement = BalanceSheet(session)
+
+    assert statement.totals["ASSETS"] == 0
+    assert statement.totals["LIABILITIES"] == 0
+    assert statement.totals["EQUITY"] == 0
+    assert statement.balances["debit"] == 0
+    assert statement.balances["credit"] == 0
+    assert statement.result_amounts["NET_ASSETS"] == 0
+    assert statement.result_amounts["TOTAL_EQUITY"] == 0
+    assert bank.opening_balance(session) == 0
+    account_statement = bank.statement(session)
+    assert account_statement["opening_balance"] == 0
+    assert account_statement["closing_balance"] == 0
+
+
+def test_balance_sheet_multi_currency_refusal(
+    session, entity, currency, post_document
+):
+    """M19: with no reporting currency, a multi-currency entity is
+    refused, not summed. A 100 USD sale and a 100 EUR sale must raise
+    MixedCurrencyError naming both currencies (M10). With a reporting
+    currency the reports add converted amounts instead (#66)."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    usd_bank = Account(
+        name="USD Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_bank = Account(
+        name="EUR Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    usd_revenue = Account(
+        name="USD Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([usd_bank, eur_bank, usd_revenue, eur_revenue])
+    session.flush()
+    post_document(CashSale, usd_bank, usd_revenue, datetime.now(), "100")
+    post_document(CashSale, eur_bank, eur_revenue, datetime.now(), "100")
+
+    with pytest.raises(MixedCurrencyError) as excinfo:
+        BalanceSheet(session)
+    assert "USD" in str(excinfo.value)
+    assert "EUR" in str(excinfo.value)

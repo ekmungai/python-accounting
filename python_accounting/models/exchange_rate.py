@@ -17,6 +17,7 @@ from python_accounting.mixins import IsolatingMixin
 from python_accounting.models.base import rate_type
 from python_accounting.models import Recyclable
 from python_accounting.exceptions import (
+    FloatAmountError,
     InvalidExchangeRateError,
     MissingExchangeRateError,
     OverlappingExchangeRateError,
@@ -114,6 +115,7 @@ class ExchangeRate(IsolatingMixin, Recyclable):
             session (Session): The accounting session to which the Exchange Rate belongs.
 
         Raises:
+            FloatAmountError: If the rate is a float.
             InvalidExchangeRateError: If the rate is not positive, it ends before it starts,
                 the Entity has no reporting Currency, or the Currency is the Entity's
                 reporting Currency, whose rate is always 1.
@@ -127,6 +129,11 @@ class ExchangeRate(IsolatingMixin, Recyclable):
             Currency,
             Entity,
         )
+
+        # L2: a float rate is rejected, as a float Tax rate is, rather
+        # than carrying its binary expansion into converted amounts.
+        if isinstance(self.rate, float):
+            raise FloatAmountError(self.__class__.__name__, "rate")
 
         if self.rate is None or Decimal(self.rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")

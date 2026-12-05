@@ -94,6 +94,8 @@
 - Each Ledger now records the id of the previous Ledger of the same Entity in a new `previous_hash_id` column, so the chain link is stored rather than re-derived on every read.
 - `python_accounting.utils.ledger_verification.verify_ledger(session)`, a library-level verification walk over each Entity's Ledger hash chain. It returns one `LedgerMismatch` per bad Ledger — the Ledger id, the Entity, and the expected versus stored hash — and flags NULL hashes and broken predecessor links. An empty list means the chain verifies. Run it explicitly after a restore, before a close, or on a schedule; it is not run on every read or commit.
 - `python_accounting.utils.ledger_verification.backfill_previous_hash_id(session)`, which fills the stored predecessor link for rows written before the link was recorded. It changes no hash; see Upgrading.
+- `StatementOfChangesInEquity` in `python_accounting.reports`, the statement of changes in equity (IAS 1.106, ASC 505-10-50-2). Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. The closing balance ties to Total Equity on the balance sheet.
+- Current and non-current subtotals on the balance sheet (IAS 1.60), printed and in `result_amounts` as `CURRENT_ASSETS`, `NON_CURRENT_ASSETS`, `CURRENT_LIABILITIES`, and `NON_CURRENT_LIABILITIES`. Which account types fall in each group is configuration under `reports.balance_sheet.classification` in `config.toml`; by default `CONTROL` (tax) accounts are current liabilities.
 
 ### Fixes
 
@@ -159,6 +161,24 @@
   commit on `main`. Source headers now read "2024 - present", the
   `LICENSE` copyright line names the PythonAccounting contributors,
   and the package description drops its superlative.
+- The default income statement labels in `config.toml` now say what
+  each section holds, so default printouts change: the
+  `OPERATING_EXPENSE` section is "Cost of Sales", the
+  `DIRECT_EXPENSE` / `OVERHEAD_EXPENSE` / `OTHER_EXPENSE` section is
+  "Operating Expenses", the `NON_OPERATING_REVENUE` section is
+  "Other Income", and the subtotal after it is "Gross Profit plus
+  Other Income" instead of "Total Revenue". The `OPERATING_EXPENSE`
+  and `NON_OPERATING_REVENUE` account type labels change to match.
+  Section and result keys are unchanged, and the labels are
+  configuration, so a deployment can keep its own wording.
+- The README claim is now that the library produces the primary
+  financial statements in a presentation consistent with US GAAP
+  (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7).
+  `docs/presentation_mapping.md` is new and maps each statement to
+  the standard paragraphs: what is met, where
+  the gaps are (no comparative column, no other comprehensive
+  income), and what is left to the preparer (notes, interest and
+  income taxes paid, non-cash investing and financing disclosures).
 
 ### Upgrading
 

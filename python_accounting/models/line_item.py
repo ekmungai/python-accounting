@@ -17,7 +17,11 @@ from sqlalchemy import ForeignKey, Boolean, func, String
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.models.base import amount_type
 from python_accounting.models import Recyclable
-from python_accounting.exceptions import NegativeValueError, HangingTransactionsError
+from python_accounting.exceptions import (
+    NegativeValueError,
+    HangingTransactionsError,
+    FloatAmountError,
+)
 
 
 class LineItem(IsolatingMixin, Recyclable):
@@ -96,10 +100,20 @@ class LineItem(IsolatingMixin, Recyclable):
 
         Raises:
             NegativeValueError: If the Line Item amount or quantity is less than 0.
+            FloatAmountError: If the Line Item amount or quantity is a float.
 
         Returns:
             None
         """
+
+        # L2: floats are rejected at the validation boundary, naming the
+        # field, rather than being coerced silently. Decimal(float)
+        # would carry the exact binary expansion into the money value.
+        if isinstance(self.amount, float):
+            raise FloatAmountError(self.__class__.__name__, "amount")
+
+        if isinstance(self.quantity, float):
+            raise FloatAmountError(self.__class__.__name__, "quantity")
 
         if self.amount < 0:
             raise NegativeValueError(self.__class__.__name__)
