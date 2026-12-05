@@ -1,23 +1,27 @@
+# tests/conftest.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 import os
 from datetime import datetime
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from python_accounting.models import (
     Account,
-    Balance,
     Base,
     Currency,
     Entity,
-    Ledger,
     LineItem,
     Tax,
 )
-from python_accounting.transactions import CashPurchase, CashSale
+from python_accounting.transactions import CashPurchase
 from python_accounting.database.session import get_session
 from python_accounting.config import config
 
@@ -235,5 +239,3 @@ def tax_document(session, entity, currency):
         return document, control
 
     return create
-
-

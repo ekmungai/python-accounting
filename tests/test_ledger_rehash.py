@@ -139,7 +139,8 @@ def _readme_switch_steps() -> str:
     return next(block for block in blocks if "rehash_ledgers(session" in block)
 
 
-def test_readme_steps_keep_the_salt_and_algorithm(own_hashing, session, documents):
+@pytest.mark.usefixtures("own_hashing")
+def test_readme_steps_keep_the_salt_and_algorithm(session, documents):
     """The README's switch steps, run as written, leave every Transaction verifying."""
     assert config.hashing["salt"] == "our own salt"
     assert _all_secure(session, documents)  # posted under the own salt and algorithm

@@ -1,6 +1,13 @@
-import pytest
+# tests/test_transaction.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 from decimal import Decimal
+import pytest
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select, func, update
 from python_accounting.models import (
@@ -88,7 +95,10 @@ def test_transaction_validation(session, entity, currency):
         session.commit()
     assert (
         str(e.value)
-        == """The Transaction date cannot be at the exact start of the Reporting Period. Use a Balance object instead."""
+        == (
+            "The Transaction date cannot be at the exact start of the Reporting"
+            " Period. Use a Balance object instead."
+        )
     )
 
     transaction.transaction_date = today - relativedelta(years=1)
@@ -364,11 +374,11 @@ def test_transaction_line_items(session, entity, currency):
     )
     session.add(transaction)
 
-    assert list(transaction.line_items) == []
+    assert not list(transaction.line_items)
 
     session.flush()
 
-    assert list(transaction.line_items) == []
+    assert not list(transaction.line_items)
 
     line_item1 = LineItem(
         narration="Test line item one",
@@ -404,7 +414,7 @@ def test_transaction_line_items(session, entity, currency):
     assert list(transaction.line_items) == [line_item2]
 
     transaction.line_items.remove(line_item2)
-    assert list(transaction.line_items) == []
+    assert not list(transaction.line_items)
 
     line_item1.account_id = account1.id
     transaction.line_items.add(line_item1)
@@ -591,16 +601,16 @@ def test_transaction_tax(session, entity, currency):
 
     assert transaction.tax["total"] == Decimal(40)
     assert transaction.tax["taxes"] == {
-        "OTPT1": dict(
-            name="Output Vat one",
-            rate="10.00%",
-            amount=Decimal(10),
-        ),
-        "OTPT2": dict(
-            name="Output Vat two",
-            rate="15.00%",
-            amount=Decimal(30),
-        ),
+        "OTPT1": {
+            "name": "Output Vat one",
+            "rate": "10.00%",
+            "amount": Decimal(10),
+        },
+        "OTPT2": {
+            "name": "Output Vat two",
+            "rate": "15.00%",
+            "amount": Decimal(30),
+        },
     }
 
 
@@ -814,7 +824,7 @@ def test_transaction_security(session, entity, currency):
 
     # The hash is set in the same flush that creates the rows.
     assert transaction.is_secure(session) is True
-    assert verify_ledger(session) == []
+    assert not verify_ledger(session)
 
     ledgers = session.scalars(
         select(Ledger).where(Ledger.transaction_id == transaction.id)
@@ -920,7 +930,7 @@ def test_last_ledger_recompute_is_a_known_gap(session, entity, currency):
     session.commit()
 
     assert transaction.is_secure(session) is True
-    assert verify_ledger(session) == []
+    assert not verify_ledger(session)
 
     ledgers = session.scalars(
         select(Ledger).where(Ledger.transaction_id == transaction.id)
@@ -949,4 +959,4 @@ def test_last_ledger_recompute_is_a_known_gap(session, entity, currency):
 
     # The gap: the forged last row verifies and nothing reports it.
     assert transaction.is_secure(session) is True
-    assert verify_ledger(session) == []
+    assert not verify_ledger(session)

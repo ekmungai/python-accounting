@@ -124,6 +124,10 @@
   before the commit reads the new hashes. A posted
   Ledger keeps its hash: an edit through the library is not
   re-signed, so it fails verification instead.
+- An `AUTHORS` file names the maintainer and the contributors with a
+  commit on `main`. Source headers now read "2024 - present", the
+  `LICENSE` copyright line names the PythonAccounting contributors,
+  and the package description drops its superlative.
 
 ### Upgrading
 

@@ -542,7 +542,7 @@ Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` 
 - Postgres
 - Sqlite (testing)
 
-Continuous integration runs the tests on Sqlite only.
+Continuous integration runs the tests on SQLite, MySQL, and PostgreSQL.
 
 ## Changelog
 

@@ -25,11 +25,19 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pipx install poetry
+          pipx install poetry==2.5.2
           poetry install
 
       - name: Lint with pylint
-        run: poetry run pylint ./python_accounting
+        run: |
+          poetry run pylint ./python_accounting
+          # Tests and the Sphinx config are linted with test-appropriate
+          # checks disabled: duplicated setup blocks, missing docstrings,
+          # long test functions, fixture name shadowing, deliberate
+          # `type(...) is ...` assertions, and Sphinx's lowercase config
+          # names in docs/conf.py. The library itself is linted with the
+          # full default set above.
+          poetry run pylint ./tests ./docs/conf.py --disable=duplicate-code,missing-module-docstring,missing-class-docstring,missing-function-docstring,too-many-arguments,too-many-locals,too-many-statements,too-many-positional-arguments,too-many-lines,redefined-outer-name,singleton-comparison,unidiomatic-typecheck,invalid-name,redefined-builtin
 
       - name: Test with pytest
         run: poetry run pytest
@@ -47,7 +55,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Poetry
-        run: pipx install poetry
+        run: pipx install poetry==2.5.2
 
       # PyPI versions cannot be replaced once uploaded, so refuse to publish a
       # package whose version does not match the release it was published from.
@@ -86,7 +94,7 @@ jobs:
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # Attach the published distributions to the release, so that the release page
   # carries exactly what was uploaded to PyPI.
