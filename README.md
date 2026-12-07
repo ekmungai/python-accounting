@@ -471,7 +471,7 @@ config.configure_hashing(salt="a secret salt")
 config.configure_dates(long="%d %B %Y")
 ```
 
-Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 38) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. `create_all` does not alter existing tables, so widen their columns yourself:
+Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so widen their columns yourself:
 
 ```python
 from python_accounting.config import config
