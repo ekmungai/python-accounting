@@ -19,6 +19,11 @@ import pathlib
 import tomllib
 
 
+def _check_chain(chain) -> None:
+    if chain not in ("legacy", "entity"):
+        raise ValueError(f"Unknown hashing chain {chain!r}, use 'legacy' or 'entity'.")
+
+
 class Config:
     """
     Python Accounting configuration class.
@@ -49,9 +54,11 @@ class Config:
             chain (str): How each Ledger record's hash takes in the one before it. 'legacy' (the
             default) uses the record whose id is one less, which can be another kind of record, so
             the chain has gaps. 'entity' uses the previous Ledger record of the same Entity, so
-            changing any Ledger record breaks the verification of every later one. Records verify
-            only under the setting they were hashed with, so choose it before posting the first
-            Transaction and do not change it afterwards.
+            changing a Ledger record fails its own verification, and changing its hash also fails
+            the verification of the next Ledger record of the Entity. Each link is checked on its
+            own, so check every Transaction to find a change. Records verify only under the setting
+            they were hashed with, so choose it before posting the first Transaction and do not
+            change it afterwards.
         }
     """
     dates: dict
@@ -107,6 +114,7 @@ class Config:
             configuration = tomllib.load(f)
             for k, v in configuration.items():
                 setattr(self, k, v)
+        _check_chain(self.hashing.get("chain", "legacy"))
 
     def configure_database(
         self, url, echo=False, include_deleted=False, ignore_isolation=False
@@ -141,8 +149,7 @@ class Config:
         Raises:
             ValueError: If the chain is not 'legacy' or 'entity'.
         """
-        if chain not in ("legacy", "entity"):
-            raise ValueError(f"Unknown hashing chain {chain!r}, use 'legacy' or 'entity'.")
+        _check_chain(chain)
         self.hashing["salt"] = salt
         self.hashing["algorithm"] = algorithm
         self.hashing["chain"] = chain

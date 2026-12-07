@@ -471,7 +471,7 @@ config.configure_hashing(salt="a secret salt", chain="entity")
 config.configure_dates(long="%d %B %Y")
 ```
 
-`chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing any record breaks the verification of every later one. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting.
+`chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting.
 
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.
 
