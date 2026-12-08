@@ -13,7 +13,7 @@ that are relevant to accounting.
 from datetime import datetime
 
 from sqlalchemy.orm.session import Session
-from sqlalchemy import event, orm, and_, update
+from sqlalchemy import event, orm, and_, update, inspect
 
 from python_accounting.models import (
     Entity,
@@ -77,6 +77,10 @@ class EventListenersMixin:
 
     @event.listens_for(Session, "transient_to_pending")
     def _set_session_entity(self, object_) -> None:
+        # An Entity added in a transaction that was rolled back is transient again, and its
+        # Reporting Period is gone, so the next record added chooses the Entity afresh.
+        if getattr(self, "entity", None) is not None and inspect(self.entity).transient:
+            self.entity = None
         if not hasattr(self, "entity") or self.entity is None:
             if isinstance(object_, Entity):
                 self.entity = object_

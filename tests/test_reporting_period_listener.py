@@ -4,7 +4,8 @@ from datetime import datetime
 
 from sqlalchemy import select
 
-from python_accounting.models import Account, Currency, ReportingPeriod
+from python_accounting.database.session import get_session
+from python_accounting.models import Account, Currency, Entity, ReportingPeriod
 
 
 def _years(session, entity) -> list:
@@ -55,3 +56,23 @@ def test_work_before_the_new_period_is_not_committed(session, entity, freeze_tod
         select(Currency.code).execution_options(ignore_isolation=True)
     ).all()
     assert "EUR" not in codes and "GBP" not in codes
+
+
+def test_session_recovers_after_rolling_back_a_new_entity(engine):
+    """A rolled back Entity does not stay the session's Entity."""
+    with get_session(engine) as session:
+        session.add(Entity(name="First"))
+        session.rollback()
+
+        second = Entity(name="Second")
+        session.add(second)
+        session.commit()
+        session.add(Currency(name="US Dollars", code="USD", entity_id=second.id))
+        session.commit()
+
+        assert session.entity.id == second.id
+        names = session.scalars(
+            select(Entity.name).execution_options(ignore_isolation=True)
+        ).all()
+        assert names == ["Second"]
+        assert _years(session, second) == [datetime.today().year]
