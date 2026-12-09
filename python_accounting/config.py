@@ -59,9 +59,12 @@ class Config:
             own, so check every Transaction to find a change. Records verify only under the setting
             they were hashed with, so choose it before posting the first Transaction and do not
             change it afterwards. With 'entity', posting locks the Entity's row until the session
-            commits or rolls back, so sessions posting for the same Entity take turns. Under
-            PostgreSQL's REPEATABLE READ or SERIALIZABLE, the session that waited fails with a
-            serialization error instead, and must roll back and post again.
+            commits or rolls back, so sessions posting for the same Entity take turns. On MySQL
+            and MariaDB the lock is taken before the first record of the Entity is inserted, so
+            other sessions writing records of that Entity also wait. Under PostgreSQL's
+            REPEATABLE READ or SERIALIZABLE, the session that waited fails with a serialization
+            error instead, and must roll back and post again. Transactions of the same type
+            recorded at once in two sessions still get the same number (#58).
         }
     """
     dates: dict
