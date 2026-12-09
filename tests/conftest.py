@@ -135,6 +135,10 @@ def post_document(session):
         document.line_items.add(line)
         session.flush()
         document.post(session)
+        # Explicit commit: posting no longer commits the session, and
+        # the callers of this fixture read the posted state (ledgers,
+        # is_posted) right after posting.
+        session.commit()
         return document
 
     return post

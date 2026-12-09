@@ -56,5 +56,7 @@ def test_current_period_follows_the_year_start(session, freeze_today):
     cash_sale.line_items.add(line_item)
     session.flush()
     cash_sale.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assert cash_sale.is_posted

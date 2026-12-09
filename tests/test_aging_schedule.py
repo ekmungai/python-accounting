@@ -127,6 +127,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # partially clear current transaction
     transaction2 = ClientReceipt(
@@ -152,6 +154,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -189,6 +193,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 91 - 180 days transaction
     transaction4 = JournalEntry(
@@ -215,6 +221,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction5 = JournalEntry(
@@ -241,6 +249,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction6 = JournalEntry(
@@ -267,6 +277,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
 
@@ -400,6 +412,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # partially clear current transaction
     transaction2 = SupplierPayment(
@@ -425,6 +439,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -461,6 +477,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 91 - 180 days transaction
     transaction4 = JournalEntry(
@@ -486,6 +504,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction5 = JournalEntry(
@@ -511,6 +531,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 271 - 365 days transaction
     transaction6 = JournalEntry(
@@ -536,6 +558,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     schedule = AgingSchedule(session, Account.AccountType.PAYABLE)
 

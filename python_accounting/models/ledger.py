@@ -123,7 +123,6 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             folios.pop(0)
 
         session.add(ledger)
-        session.commit()
 
         return Ledger._allocate_amount(
             session, post, amount, posts, folios, transaction, entry_type
@@ -227,12 +226,17 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             session.flush()
 
             session.add(folio)
-            session.commit()
+            session.flush()
 
     @staticmethod
     def post(session, transaction: Transaction) -> None:
         """
         Posts the Transaction to the ledger.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+        That way a posting that fails part-way leaves nothing
+        committed, and posting never commits unrelated pending work.
 
         Args:
             session (Session): The accounting session to which the Account belongs.

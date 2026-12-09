@@ -44,6 +44,9 @@ class SessionOverridesMixin:
     def delete(self, instance) -> bool:
         """Overrides the sqlalchemy delete method to enable model recycling.
 
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+
         Args:
             instance (`DeclarativeBase`): The model instance.
 
@@ -70,11 +73,13 @@ class SessionOverridesMixin:
                 entity_id=self.entity.id,
             )
         )
-        self.commit()
         return True
 
     def restore(self, instance) -> bool:
         """Restore a deleted/recycled model instance.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
 
         Args:
             instance (`DeclarativeBase`): The model instance.
@@ -90,11 +95,13 @@ class SessionOverridesMixin:
         recycled = instance.history[-1]
         instance.deleted_at = None
         instance.updated_at = recycled.restored_at = datetime.now()
-        self.commit()
         return True
 
     def destroy(self, instance) -> bool:
         """Mark a model instance as destroyed, i.e. permanently delete.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
 
         Args:
             instance (`DeclarativeBase`): The model instance.
@@ -106,7 +113,6 @@ class SessionOverridesMixin:
 
         instance.destroyed_at = instance.updated_at = datetime.now()
 
-        self.commit()
         return True
 
     def erase(self, instance) -> bool:

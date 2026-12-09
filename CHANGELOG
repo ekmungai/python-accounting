@@ -1,5 +1,15 @@
 ## Unreleased
 
+### Breaking changes
+
+- The library no longer commits the caller's session. Posting a
+  Transaction (`Ledger.post`), deleting, restoring or destroying a
+  record, and running `reporting_period_repair.repair` all flush but
+  do not commit; the caller must commit when its unit of work is
+  complete. Callers that relied on the implicit commit must now
+  commit explicitly. Setting the Reporting Period already stopped
+  committing in #49.
+
 ### Added
 
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).

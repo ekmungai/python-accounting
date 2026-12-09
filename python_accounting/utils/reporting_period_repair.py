@@ -179,6 +179,10 @@ def repair(session, findings: Findings) -> int:
     """
     Repairs the findings, leaving those that are blocked, in one database transaction.
 
+    This function does not commit; the caller owns the transaction and
+    must commit when its unit of work is complete. On error it rolls
+    back and re-raises.
+
     Args:
         session (Session): The accounting session of the Entity.
         findings (Findings): The findings to repair.
@@ -218,7 +222,6 @@ def repair(session, findings: Findings) -> int:
             ).all():
                 _attach(connection, balance, year, {})
 
-        session.commit()
     except Exception:
         session.rollback()
         raise

@@ -30,6 +30,14 @@ class AccountingFunctionsMixin:
         ).first()
 
     def _set_reporting_period(self) -> None:
+        """Sets the current Reporting Period for the session Entity.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+        It is reached from a session listener when an object is added,
+        so committing here would commit the caller's unrelated
+        pending work.
+        """
         year = ReportingPeriod.date_year(datetime.today(), self.entity)
         existing = self._year_period(year)
 
