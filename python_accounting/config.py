@@ -19,6 +19,11 @@ import pathlib
 import tomllib
 
 
+def _check_chain(chain) -> None:
+    if chain not in ("legacy", "entity"):
+        raise ValueError(f"Unknown hashing chain {chain!r}, use 'legacy' or 'entity'.")
+
+
 class Config:
     """
     Python Accounting configuration class.
@@ -46,6 +51,16 @@ class Config:
         {
             salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
+            chain (str): How each Ledger record's hash takes in the one before it. 'legacy' (the
+            default) uses the record whose id is one less, which can be another kind of record, so
+            the chain has gaps. 'entity' uses the previous Ledger record of the same Entity, so
+            changing a Ledger record fails its own verification, and changing its hash also fails
+            the verification of the next Ledger record of the Entity. Each link is checked on its
+            own, so check every Transaction to find a change. Records verify only under the setting
+            they were hashed with, so choose it before posting the first Transaction and do not
+            change it afterwards. 'entity' assumes one writer per Entity at a time: two sessions
+            posting for the same Entity at once can link to the wrong predecessor, and the
+            Transaction then fails verification.
         }
     """
     dates: dict
@@ -101,6 +116,7 @@ class Config:
             configuration = tomllib.load(f)
             for k, v in configuration.items():
                 setattr(self, k, v)
+        _check_chain(self.hashing.get("chain", "legacy"))
 
     def configure_database(
         self, url, echo=False, include_deleted=False, ignore_isolation=False
@@ -121,16 +137,24 @@ class Config:
         self.database["include_deleted"] = include_deleted
         self.database["ignore_isolation"] = ignore_isolation
 
-    def configure_hashing(self, salt="hashing salt", algorithm="sha256") -> None:
+    def configure_hashing(
+        self, salt="hashing salt", algorithm="sha256", chain="legacy"
+    ) -> None:
         """
         Configures hashing.
 
         Args:
             salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
+            chain (str): 'legacy' or 'entity', see `hashing`. Defaults to 'legacy'.
+
+        Raises:
+            ValueError: If the chain is not 'legacy' or 'entity'.
         """
+        _check_chain(chain)
         self.hashing["salt"] = salt
         self.hashing["algorithm"] = algorithm
+        self.hashing["chain"] = chain
 
     def configure_dates(self, short="%Y-%m-%d", long="%d, %b %Y") -> None:
         """

@@ -8,6 +8,7 @@ amount_precision = 13 # digits of amount and quantity columns (4 of them decimal
 [hashing]
 salt = "hashing salt"
 algorithm = "sha256"
+chain = "legacy" # or "entity": each Ledger record chains to the previous one of its Entity
 
 [dates]
 short = "%Y-%m-%d"
