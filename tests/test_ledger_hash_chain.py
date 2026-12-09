@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import update
 
 from python_accounting.config import Config, config
-from python_accounting.models import Account, Ledger
+from python_accounting.models import Account, Currency, Entity, Ledger
 from python_accounting.transactions import JournalEntry
 
 
@@ -56,12 +56,41 @@ def test_entity_chain_detects_a_changed_predecessor(
 
 
 def test_entity_chain_starts_from_the_salt(monkeypatch, session, accounts, post_document):
-    """The first Ledger record of an Entity is hashed with the salt."""
+    """The first Ledger record of an Entity hashes from the salt, not another Entity's Ledgers."""
     monkeypatch.setitem(config.hashing, "chain", "entity")
     bank, revenue = accounts
-    first = post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    session.commit()
+
+    entity2 = Entity(name="Test Entity Two")
+    session.add(entity2)
+    session.commit()
+    session.entity = entity2
+    currency2 = Currency(name="Euro", code="EUR", entity_id=entity2.id)
+    session.add(currency2)
+    session.commit()
+    bank2 = Account(
+        name="Bank Two",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency2.id,
+        entity_id=entity2.id,
+    )
+    revenue2 = Account(
+        name="Revenue Two",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency2.id,
+        entity_id=entity2.id,
+    )
+    session.add_all([bank2, revenue2])
+    session.commit()
+    first = post_document(JournalEntry, bank2, revenue2, datetime.now(), "50")
     session.commit()
     assert first.is_secure(session)
+
+    # Entity Two's first Ledger record follows Entity One's Ledgers by id. If it hashed from
+    # them, a different salt would not change its hash.
+    monkeypatch.setitem(config.hashing, "salt", "a different salt")
+    assert not first.is_secure(session)
 
 
 def test_config_file_rejects_an_unknown_chain(tmp_path):
