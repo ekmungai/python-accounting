@@ -1,11 +1,20 @@
 ## Unreleased
 
+### Added
+
+- `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads. The `entity` chain assumes one writer per Entity at a time (#44, #45, #52).
+- `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 13, so amounts below one billion, as before, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
+
 ### Fixes
 
+- Adding the first record of a session, or the first record in a new year, no longer commits the session. The new Reporting Period is committed or rolled back with the caller's work. A session whose Entity was rolled back chooses its Entity again from the next record added (#48, #49).
 - `ledger` has an index on `(entity_id, id)`, so the entity hash chain finds the previous Ledger record of an Entity without scanning past other Entities' records. The lookup runs on every Ledger insert and every `is_secure` check (#51).
 
 ### Upgrading
 
+- Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
+- `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
+- `amount_precision`: `create_all` does not alter existing tables, so widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself.
 - `create_all` does not add indexes to existing tables. On an existing database, run once (SQLite, PostgreSQL, MySQL and MariaDB):
   ```sql
   CREATE INDEX ix_ledger_entity_id_id ON ledger (entity_id, id);
