@@ -15,7 +15,7 @@ from copy import deepcopy
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, select
+from sqlalchemy import String, ForeignKey, Enum, Index, select
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
 from python_accounting.models.base import amount_type
@@ -28,6 +28,11 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     """Represents an entry in the Ledger. (Should never have to be invoked directly)."""
 
     __mapper_args__ = {"polymorphic_identity": "Ledger"}
+    __table_args__ = (
+        # The entity hash chain looks up the previous Ledger record of an Entity on every insert
+        # and verification: WHERE entity_id = ? AND id < ? ORDER BY id DESC LIMIT 1.
+        Index("ix_ledger_entity_id_id", "entity_id", "id"),
+    )
 
     id: Mapped[int] = mapped_column(ForeignKey("recyclable.id"), primary_key=True)
     """(int): The primary key of the ledger database record."""
