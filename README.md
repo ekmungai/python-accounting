@@ -473,6 +473,16 @@ config.configure_dates(long="%d %B %Y")
 
 `chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting. The `entity` chain assumes one writer per Entity at a time: if two sessions post for the same Entity at once, one can link to an older record than the one that precedes it once both commit, and its Transaction then fails verification (#52).
 
+Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so widen their columns yourself:
+
+```python
+from python_accounting.config import config
+
+config.database["amount_precision"] = 28
+
+from python_accounting.models import Base  # import the models after setting it
+```
+
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.
 
 ## Supported Databases
