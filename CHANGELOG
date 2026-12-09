@@ -1,3 +1,17 @@
+## Unreleased
+
+### Fixes
+
+- `ledger` has an index on `(entity_id, id)`, so the entity hash chain finds the previous Ledger record of an Entity without scanning past other Entities' records. The lookup runs on every Ledger insert and every `is_secure` check (#51).
+
+### Upgrading
+
+- `create_all` does not add indexes to existing tables. On an existing database, run once (SQLite, PostgreSQL, MySQL and MariaDB):
+  ```sql
+  CREATE INDEX ix_ledger_entity_id_id ON ledger (entity_id, id);
+  ```
+  On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
+
 ## 2.1.0 - 2026-10-30
 
 ### Added
