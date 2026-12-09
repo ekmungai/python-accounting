@@ -237,26 +237,32 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         else:
             Ledger._post_simple(session, transaction)
 
-    def get_hash(self, connection) -> None:
+    def get_hash(self, connection, locking=False) -> None:
         """
         Calculate the hash of the Ledger.
 
         Args:
             connection (Connection): The database connection of the accounting session
             to which the Ledger belongs.
+            locking (bool): Whether to read the previous Ledger record with a locking read,
+            which sees the latest committed record whatever the transaction's snapshot. Used
+            when the hash is stored, not when it is verified. Defaults to False.
 
         Returns:
             None
         """
         if config.hashing.get("chain", "legacy") == "entity":
             # The previous Ledger record of the same Entity.
-            last = connection.execute(
+            query = (
                 select(Ledger.hash)
                 .where(Ledger.entity_id == self.entity_id)
                 .where(Ledger.id < self.id)
                 .order_by(Ledger.id.desc())
                 .limit(1)
-            ).fetchone()
+            )
+            if locking:
+                query = query.with_for_update(read=True)
+            last = connection.execute(query).fetchone()
         else:
             last = connection.execute(
                 select(Ledger).where(Ledger.id == self.id - 1)

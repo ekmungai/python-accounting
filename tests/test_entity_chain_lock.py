@@ -1,0 +1,185 @@
+"""Sessions posting for the same Entity take turns under the entity hash chain (#52)."""
+
+import threading
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import event, select
+from sqlalchemy.dialects import postgresql
+
+from python_accounting.config import config
+from python_accounting.database.session import get_session
+from python_accounting.models import Account, Balance, Currency, Entity, Ledger
+from python_accounting.transactions import JournalEntry
+
+
+@pytest.fixture
+def accounts(session, entity, currency):
+    """A bank and a revenue account."""
+    bank = Account(
+        name="Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="Revenue",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([bank, revenue])
+    session.commit()
+    return bank, revenue
+
+
+def _record(engine, listener) -> list:
+    statements = []
+    event.listen(engine, listener, lambda *args: statements.append(args))
+    return statements
+
+
+def test_posting_locks_the_entity_before_inserting_ledgers(
+    monkeypatch, engine, session, accounts, post_document
+):
+    """With the entity chain, the Entity row is locked before any Ledger record is inserted."""
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    bank, revenue = accounts
+    executed = _record(engine, "before_cursor_execute")
+    post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    session.commit()
+
+    sql = [args[2].split()[:3] for args in executed]
+    locks = [i for i, words in enumerate(sql) if words[:2] == ["UPDATE", "entity"]]
+    inserts = [i for i, words in enumerate(sql) if words == ["INSERT", "INTO", "ledger"]]
+    assert inserts and locks
+    assert all(any(lock < insert for lock in locks) for insert in inserts)
+
+
+def test_legacy_chain_takes_no_lock(monkeypatch, engine, session, accounts, post_document):
+    """The legacy chain posts as before, without locking the Entity."""
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+    bank, revenue = accounts
+    executed = _record(engine, "before_cursor_execute")
+    post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    session.commit()
+    assert not [args for args in executed if args[2].startswith("UPDATE entity")]
+
+
+def test_hashing_reads_the_predecessor_with_a_locking_read(
+    monkeypatch, engine, session, accounts, post_document
+):
+    """Storing a hash reads the predecessor with FOR SHARE; verifying it does not lock."""
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    bank, revenue = accounts
+    executed = _record(engine, "before_execute")
+
+    def predecessor_reads():
+        compiled = [
+            str(args[1].compile(dialect=postgresql.dialect()))
+            for args in executed
+            if hasattr(args[1], "compile")
+        ]
+        return [sql for sql in compiled if "ORDER BY ledger.id DESC" in sql]
+
+    document = post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    session.commit()
+    reads = predecessor_reads()
+    assert reads and all(sql.endswith("FOR SHARE") for sql in reads)
+
+    executed.clear()
+    assert document.is_secure(session)
+    reads = predecessor_reads()
+    assert reads and not any("FOR SHARE" in sql for sql in reads)
+
+
+def test_concurrent_posting_for_an_entity_is_serialised(monkeypatch, engine):
+    """A second session posting for the same Entity waits, and both chains verify.
+
+    SQLite allows one writer at a time, so the race needs PostgreSQL or MySQL: point
+    config.toml's database url at one to run this test.
+    """
+    if engine.dialect.name == "sqlite":
+        pytest.skip("SQLite allows one writer at a time; run against PostgreSQL or MySQL.")
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+
+    with get_session(engine) as setup:
+        entity = Entity(name="Concurrent Posting")
+        setup.add(entity)
+        setup.commit()
+        currency = Currency(name="US Dollars", code="USD", entity_id=entity.id)
+        setup.add(currency)
+        setup.commit()
+        bank = Account(
+            name="Bank",
+            account_type=Account.AccountType.BANK,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        revenue = Account(
+            name="Revenue",
+            account_type=Account.AccountType.OPERATING_REVENUE,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        setup.add_all([bank, revenue])
+        setup.commit()
+        document = JournalEntry(
+            narration="Concurrent posting",
+            transaction_date=datetime.now(),
+            account_id=bank.id,
+            entity_id=entity.id,
+        )
+        setup.add(document)
+        setup.commit()
+        ids = (entity.id, currency.id, bank.id, revenue.id, document.id)
+
+    def ledger():
+        entity_id, currency_id, bank_id, revenue_id, document_id = ids
+        return Ledger(
+            entity_id=entity_id,
+            transaction_id=document_id,
+            currency_id=currency_id,
+            post_account_id=bank_id,
+            folio_account_id=revenue_id,
+            transaction_date=datetime.now(),
+            entry_type=Balance.BalanceType.DEBIT,
+            amount=Decimal("1"),
+        )
+
+    with get_session(engine) as first, get_session(engine) as second:
+        first.entity = first.get(Entity, ids[0])
+        second.entity = second.get(Entity, ids[0])
+        first.add(ledger())
+        first.flush()  # holds an uncommitted Ledger record of the Entity
+
+        done, errors = threading.Event(), []
+
+        def post_second():
+            try:
+                second.add(ledger())
+                second.flush()
+                second.commit()
+            except Exception as error:  # pylint: disable=broad-except
+                errors.append(error)
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=post_second)
+        thread.start()
+        waited = not done.wait(2)
+        first.commit()
+        thread.join(30)
+
+        assert waited, "the second session posted while the first held the Entity's Ledgers"
+        assert not errors, errors
+
+    with get_session(engine) as check:
+        check.entity = check.get(Entity, ids[0])
+        connection = check.connection()
+        ledgers = check.scalars(
+            select(Ledger).where(Ledger.entity_id == ids[0]).order_by(Ledger.id)
+        ).all()
+        assert len(ledgers) == 2
+        assert all(ledger.hash == ledger.get_hash(connection) for ledger in ledgers)

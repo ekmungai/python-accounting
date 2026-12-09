@@ -58,9 +58,10 @@ class Config:
             the verification of the next Ledger record of the Entity. Each link is checked on its
             own, so check every Transaction to find a change. Records verify only under the setting
             they were hashed with, so choose it before posting the first Transaction and do not
-            change it afterwards. 'entity' assumes one writer per Entity at a time: two sessions
-            posting for the same Entity at once can link to the wrong predecessor, and the
-            Transaction then fails verification.
+            change it afterwards. With 'entity', posting locks the Entity's row until the session
+            commits or rolls back, so sessions posting for the same Entity take turns. Under
+            PostgreSQL's REPEATABLE READ or SERIALIZABLE, the session that waited fails with a
+            serialization error instead, and must roll back and post again.
         }
     """
     dates: dict
