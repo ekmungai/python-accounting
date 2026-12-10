@@ -12,6 +12,7 @@ from python_accounting.exceptions import UnverifiedLedgersError
 from python_accounting.models import Account, Currency, Entity, Ledger
 from python_accounting.transactions import JournalEntry
 from python_accounting.utils.ledger_rehash import rehash_ledgers
+from python_accounting.utils.ledger_verification import verify_ledger
 
 
 def _accounts(session, entity, currency):
@@ -149,3 +150,64 @@ def test_readme_steps_keep_the_salt_and_algorithm(own_hashing, session, document
     assert config.hashing["salt"] == "our own salt"
     assert config.hashing["algorithm"] == "sha512"
     assert _all_secure(session, documents)
+
+
+def _links(session) -> list:
+    """(id, entity_id, previous_hash_id) for every Ledger, in id order."""
+    return session.execute(
+        select(Ledger.id, Ledger.entity_id, Ledger.previous_hash_id)
+        .order_by(Ledger.id)
+        .execution_options(ignore_isolation=True)
+    ).all()
+
+
+def test_rehash_to_entity_fills_previous_hash_id(monkeypatch, session, documents):
+    """Re-hashing to entity records each Entity's own predecessor, first records NULL."""
+    assert len(documents) == 4
+    # Simulate rows written before the link was recorded.
+    session.connection().execute(update(Ledger).values(previous_hash_id=None))
+    session.commit()
+    session.expire_all()
+
+    rehash_ledgers(session, "legacy", "entity")
+    session.commit()
+    session.expire_all()
+
+    previous_by_entity = {}
+    for ledger_id, entity_id, previous_hash_id in _links(session):
+        assert previous_hash_id == previous_by_entity.get(entity_id)
+        previous_by_entity[entity_id] = ledger_id
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    assert not verify_ledger(session)
+
+
+def test_rehash_to_legacy_fills_previous_hash_id(monkeypatch, session, documents):
+    """Re-hashing to legacy records the previous Ledger overall, the first one NULL."""
+    assert len(documents) == 4
+    rehash_ledgers(session, "legacy", "entity")
+    rehash_ledgers(session, "entity", "legacy")
+    session.commit()
+    session.expire_all()
+
+    previous_overall_id = None
+    for ledger_id, _entity_id, previous_hash_id in _links(session):
+        assert previous_hash_id == previous_overall_id
+        previous_overall_id = ledger_id
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+    assert not verify_ledger(session)
+
+
+def test_refusal_changes_no_previous_hash_id(session, documents):
+    """A failed verification leaves hashes and predecessor links exactly as they were."""
+    ledger = documents[1].ledgers[0]
+    session.connection().execute(
+        update(Ledger).where(Ledger.id == ledger.id).values(amount=999)
+    )
+    session.commit()
+    session.expire_all()
+    before_hashes = _hashes(session)
+    before_links = _links(session)
+    with pytest.raises(UnverifiedLedgersError):
+        rehash_ledgers(session, "legacy", "entity")
+    assert _hashes(session) == before_hashes
+    assert _links(session) == before_links

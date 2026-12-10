@@ -171,17 +171,29 @@ class EventListenersMixin:
         # and transaction, so no other transaction ever sees a NULL
         # hash. Ledgers are hashed in id order so each row's
         # predecessor hash is already stored when its own hash is
-        # computed.
+        # computed. The predecessor's id is stored alongside the
+        # hash, so the verification walk follows the recorded link.
+        # Only new Ledgers are hashed here: a posted Ledger keeps
+        # its hash, and an edit through the library fails
+        # verification instead of being re-signed.
         # pylint: disable=unused-argument
         ledgers = [model for model in self.new if isinstance(model, Ledger)]
         if not ledgers:
             return
         connection = self.connection()
         for ledger in sorted(ledgers, key=lambda row: row.id):
+            # The predecessor is read with a locking read (#56), so
+            # under the entity chain it is the latest committed
+            # record whatever this transaction's snapshot; its id is
+            # stored alongside the hash from that same read.
+            previous = ledger.get_predecessor(connection, locking=True)
             connection.execute(
                 update(Ledger)
                 .where(Ledger.id == ledger.id)
-                .values(hash=ledger.get_hash(connection, locking=True))
+                .values(
+                    hash=ledger.get_hash(connection, previous),
+                    previous_hash_id=previous.id if previous else None,
+                )
             )
 
     def _lock_entities(self, _, __) -> None:

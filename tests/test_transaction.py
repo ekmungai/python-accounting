@@ -22,6 +22,7 @@ from python_accounting.exceptions import (
     InvalidTransactionTypeError,
     PostedTransactionError,
 )
+from python_accounting.utils.ledger_verification import verify_ledger
 
 
 def test_transaction_entity(session, entity, currency):
@@ -802,15 +803,150 @@ def test_transaction_security(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session. The
+    # tamper below goes through a raw connection, as an outside
+    # process would, and a second connection can only see and lock
+    # committed rows: on MySQL the tamper would block on the
+    # session's row locks, and on PostgreSQL it would update zero
+    # rows. (SQLite shares one connection, so it passed without
+    # the commit; the live backends do not.)
+    session.commit()
 
-    transaction.is_secure(session)
-    # assert transaction.amount == Decimal("75.36")
-    # assert transaction.is_secure(session) is True
+    # The hash is set in the same flush that creates the rows.
+    assert transaction.is_secure(session) is True
+    assert verify_ledger(session) == []
 
-    # connection = session.connection()
-    # connection.execute(
-    #     update(Ledger).where(Ledger.id == transaction.ledgers[0].id).values(amount=10)
-    # )
+    ledgers = session.scalars(
+        select(Ledger).where(Ledger.transaction_id == transaction.id)
+    ).all()
+    assert len(ledgers) == 2
+    target = ledgers[0]
+    successor = ledgers[1]
+    assert successor.previous_hash_id == target.id
 
-    # session.refresh(transaction)
-    # assert transaction.is_secure(session) is not True
+    # Tamper through a raw connection, as an outside process would:
+    # no hash recompute, no session involved.
+    engine = session.get_bind()
+    with engine.connect() as connection:
+        connection.execute(
+            update(Ledger).where(Ledger.id == target.id).values(amount=10)
+        )
+        connection.commit()
+    session.commit()
+    session.expire_all()
+
+    assert transaction.is_secure(session) is False
+    mismatches = verify_ledger(session)
+    assert len(mismatches) == 1
+    assert mismatches[0].ledger_id == target.id
+    assert mismatches[0].reason == "hash mismatch"
+
+    # Forge the tampered row: recompute its hash from the tampered
+    # amount with the shipped default salt, as anyone holding the
+    # default salt can. The row itself then verifies, but its
+    # successor still reports the tamper: its stored hash commits
+    # to the predecessor's original hash.
+    forged = session.get(Ledger, target.id)
+    forged_hash = forged.get_hash(session.connection())
+    with engine.connect() as connection:
+        connection.execute(
+            update(Ledger).where(Ledger.id == target.id).values(hash=forged_hash)
+        )
+        connection.commit()
+    session.commit()
+    session.expire_all()
+
+    assert transaction.is_secure(session) is False
+    mismatches = verify_ledger(session)
+    assert len(mismatches) == 1
+    assert mismatches[0].ledger_id == successor.id
+    assert mismatches[0].reason == "hash mismatch"
+
+
+def test_last_ledger_recompute_is_a_known_gap(session, entity, currency):
+    """KNOWN GAP: forging the last Ledger of a chain is not detected.
+
+    The tampered row is the last Ledger of its Entity's chain, so
+    there is no successor whose stored hash commits to the
+    predecessor's original hash. Recomputing the row's hash with
+    the shipped default salt makes it verify, and the walk reports
+    nothing. Only proposal 12.1 (C2: a per-Entity secret salt or
+    HMAC the forger does not hold) would close this gap; C2 is
+    propose-only and is NOT built. If it ever lands, this test must
+    be updated: the walk should then report the forged row.
+    """
+
+    account1 = Account(
+        name="test transaction account",
+        account_type=Account.AccountType.OPERATING_EXPENSE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    account2 = Account(
+        name="test line item one account",
+        account_type=Account.AccountType.PAYABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+
+    session.add_all([account1, account2])
+
+    transaction = Transaction(
+        narration="Test transaction",
+        transaction_date=datetime.now(),
+        account_id=account1.id,
+        transaction_type=Transaction.TransactionType.JOURNAL_ENTRY,
+        entity_id=entity.id,
+    )
+    session.add(transaction)
+    session.flush()
+
+    line_item1 = LineItem(
+        narration="Test line item one",
+        account_id=account2.id,
+        amount=75.36,
+        entity_id=entity.id,
+    )
+
+    session.add_all([line_item1])
+    session.flush()
+
+    transaction.line_items.add(line_item1)
+    session.add(transaction)
+    session.flush()
+
+    transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
+
+    assert transaction.is_secure(session) is True
+    assert verify_ledger(session) == []
+
+    ledgers = session.scalars(
+        select(Ledger).where(Ledger.transaction_id == transaction.id)
+    ).all()
+    assert len(ledgers) == 2
+    last = ledgers[1]
+
+    engine = session.get_bind()
+    with engine.connect() as connection:
+        connection.execute(
+            update(Ledger).where(Ledger.id == last.id).values(amount=10)
+        )
+        connection.commit()
+    session.commit()
+    session.expire_all()
+
+    forged = session.get(Ledger, last.id)
+    forged_hash = forged.get_hash(session.connection())
+    with engine.connect() as connection:
+        connection.execute(
+            update(Ledger).where(Ledger.id == last.id).values(hash=forged_hash)
+        )
+        connection.commit()
+    session.commit()
+    session.expire_all()
+
+    # The gap: the forged last row verifies and nothing reports it.
+    assert transaction.is_secure(session) is True
+    assert verify_ledger(session) == []

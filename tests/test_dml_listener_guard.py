@@ -11,7 +11,9 @@ statement kind. Core ``Update`` and ``Delete`` objects have no
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from python_accounting.database.session import get_session
 from python_accounting.models import Account, Currency, Entity, Ledger, LineItem
@@ -84,14 +86,47 @@ def test_core_delete_through_session(session, entity, currency):
     bank, sales = _accounts(session, currency, entity)
     document = _post_cash_sale(session, bank, sales)
     session.commit()
+    # Delete the last Ledger of the transaction: the first Ledger is
+    # the second one's predecessor, and the previous_hash_id foreign
+    # key has no ON DELETE rule, so the database refuses a delete
+    # that would break the chain. Deleting the last row exercises
+    # the Core delete path without touching the link.
     ledger = session.scalars(
-        select(Ledger).where(Ledger.transaction_id == document.id)
+        select(Ledger)
+        .where(Ledger.transaction_id == document.id)
+        .order_by(Ledger.id.desc())
     ).first()
 
     session.execute(delete(Ledger).where(Ledger.id == ledger.id))
     session.commit()
 
     assert session.get(Ledger, ledger.id) is None
+
+
+def test_core_delete_of_predecessor_is_refused(
+    session, engine, entity, currency
+):
+    """A Core delete of a Ledger that is another's predecessor is refused.
+
+    The previous_hash_id foreign key has no ON DELETE rule by design:
+    the database refuses a delete that would break the chain, and the
+    supported route is the library's erase, which re-links the
+    successor first. SQLite does not enforce foreign keys, so this
+    runs on MySQL and PostgreSQL only.
+    """
+    if engine.dialect.name == "sqlite":
+        pytest.skip("SQLite does not enforce foreign key constraints")
+    bank, sales = _accounts(session, currency, entity)
+    document = _post_cash_sale(session, bank, sales)
+    session.commit()
+    ledger = session.scalars(
+        select(Ledger).where(Ledger.transaction_id == document.id)
+    ).first()
+
+    with pytest.raises(IntegrityError):
+        session.execute(delete(Ledger).where(Ledger.id == ledger.id))
+        session.commit()
+    session.rollback()
 
 
 def test_core_select_through_session_still_applies_entity_filter(

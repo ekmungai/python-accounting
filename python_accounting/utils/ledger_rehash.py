@@ -18,6 +18,10 @@ Every Entity is re-hashed at once. Under 'legacy' a record's predecessor is the 
 id is one less, which can belong to any Entity, so re-hashing one Entity would break the
 records of others that follow it.
 
+Each record's `previous_hash_id` is rewritten to its predecessor under the new chain: the
+previous Ledger record of the same Entity for 'entity', the previous Ledger record overall
+for 'legacy', and NULL for the first record in either chain.
+
 """
 from sqlalchemy import select, update
 
@@ -72,12 +76,25 @@ def rehash_ledgers(session, from_chain: str, to_chain: str) -> int:
         raise UnverifiedLedgersError(failing, from_chain)
 
     # In id order, so each record's predecessor, in either chain, already has its new hash.
+    # The stored predecessor link follows the new chain, so it is tracked in the same pass:
+    # per Entity for 'entity', overall for 'legacy'.
+    previous_overall_id = None
+    previous_by_entity = {}
     for ledger in ledgers:
+        if to_chain == "entity":
+            previous_hash_id = previous_by_entity.get(ledger.entity_id)
+        else:
+            previous_hash_id = previous_overall_id
         connection.execute(
             update(Ledger)
             .where(Ledger.id == ledger.id)
-            .values(hash=ledger.get_hash(connection, chain=to_chain))
+            .values(
+                hash=ledger.get_hash(connection, chain=to_chain),
+                previous_hash_id=previous_hash_id,
+            )
         )
+        previous_overall_id = ledger.id
+        previous_by_entity[ledger.entity_id] = ledger.id
     for ledger in ledgers:
-        session.expire(ledger, ["hash"])
+        session.expire(ledger, ["hash", "previous_hash_id"])
     return len(ledgers)

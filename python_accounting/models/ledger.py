@@ -15,11 +15,68 @@ from copy import deepcopy
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, Index, select
+from sqlalchemy import String, ForeignKey, Enum, Index, select, update
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
 from python_accounting.models.base import amount_type
 from python_accounting.models import Recyclable, Balance, Transaction
+
+
+#: Hash algorithms accepted for Ledger hashes. Anything else, including
+#: md5 and sha1, is refused at the point the algorithm is read.
+SUPPORTED_HASH_ALGORITHMS = frozenset(
+    {"sha256", "sha384", "sha512", "sha3_256", "sha3_512"}
+)
+"""(frozenset): The hashing algorithms accepted for Ledger hashes."""
+
+#: Sentinel for "no predecessor passed to get_hash": None is a real
+#: answer (the chain head has no predecessor), so the lookup must be
+#: told apart from a passed None.
+_UNSET = object()
+
+
+def _hashing_algorithm() -> str:
+    """The configured hashing algorithm, refused unless allowlisted."""
+    algorithm = config.hashing["algorithm"]
+    if algorithm not in SUPPORTED_HASH_ALGORITHMS:
+        raise ValueError(
+            f"Unsupported hashing algorithm {algorithm!r}; "
+            f"allowed algorithms are {sorted(SUPPORTED_HASH_ALGORITHMS)}."
+        )
+    return algorithm
+
+
+def _hash_input_values(source, predecessor_hash) -> list:
+    """The ordered hash-input values for a Ledger-like source.
+
+    `source` may be a Ledger instance or a Core row: both expose the
+    same field names. The transaction date is truncated to seconds
+    and the amount is rounded to 4 places, exactly as the entity
+    chain in #45 hashes them: the input is unchanged from #45, so
+    every stored hash keeps verifying. This one list is the hash
+    input for `get_hash` and for the tail rehash, so the two can never
+    drift apart.
+    """
+    return [
+        source.transaction_date.replace(microsecond=0),
+        source.entry_type,
+        round(Decimal(source.amount), 4).normalize(),
+        predecessor_hash,
+        source.entity_id,
+        source.transaction_id,
+        source.currency_id,
+        source.post_account_id,
+        source.folio_account_id,
+        source.line_item_id,
+        source.tax_id,
+    ]
+
+
+def _digest_hash(algorithm, values) -> str:
+    """The hex digest of the comma-joined hash-input values."""
+    return getattr(hashlib, algorithm)(
+        ",".join(map(str, values)).encode()
+    ).hexdigest()
 
 
 class Ledger(  # pylint: disable=too-many-instance-attributes
@@ -50,6 +107,12 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     so no other transaction ever sees a NULL hash, and the
     verification walk flags any Ledger with a NULL hash as a failure.
     """
+    previous_hash_id: Mapped[int] = mapped_column(
+        ForeignKey("ledger.id"), nullable=True
+    )
+    """(`int`, optional): The id of the previous Ledger in this Entity's
+    hash chain; None for the first Ledger of an Entity. The verification
+    walk follows this link instead of re-deriving it."""
     transaction_id: Mapped[int] = mapped_column(
         ForeignKey("transaction.id", ondelete="RESTRICT")
     )
@@ -248,58 +311,165 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             Ledger._post_simple(session, transaction)
         session.flush()
 
-    def get_hash(self, connection, locking=False, chain=None) -> str:
+    def get_predecessor(self, connection, locking=False):
+        """The previous Ledger in this Entity's hash chain.
+
+        The predecessor is the latest Ledger for the same Entity with a
+        smaller id, not the row at ``id - 1``: Ledger ids share the
+        recyclable id space with every other model, so ``id - 1`` is
+        very often a non-Ledger row or a gap. Only the predecessor's
+        id and hash are read: a Core connection returns raw columns
+        for an ORM select, so the entity itself is not loaded here.
+
+        Args:
+            connection (Connection): The database connection to read
+                the predecessor from.
+            locking (bool): Whether to use a locking read, which sees
+                the latest committed predecessor whatever the
+                transaction's snapshot. Defaults to False.
+
+        Returns:
+            Row | None: The predecessor's id and hash (``row.id``,
+                ``row.hash``), or None for the first Ledger of an
+                Entity.
         """
-        Calculate the hash of the Ledger.
+        query = (
+            select(Ledger.id, Ledger.hash)
+            .where(Ledger.entity_id == self.entity_id)
+            .where(Ledger.id < self.id)
+            .order_by(Ledger.id.desc())
+            .limit(1)
+        )
+        if locking:
+            # A locking read sees the latest committed predecessor
+            # whatever the transaction's snapshot (#56). Used when
+            # the hash is stored, not when it is verified.
+            query = query.with_for_update(read=True)
+        return connection.execute(query).first()
+
+    def get_hash(self, connection, previous=_UNSET, locking=False, chain=None) -> str:
+        """Calculate the hash of the Ledger.
+
+        The hash input is the one the entity chain in #45 introduced
+        and is unchanged here: the transaction date truncated to
+        seconds, the entry type, the amount rounded to 4 places, the
+        predecessor's hash (or the configured salt for the first
+        Ledger of an Entity), and the entity, transaction, currency,
+        post, folio, line item, and tax ids. Existing rows keep
+        verifying with no migration and no rehash.
 
         Args:
             connection (Connection): The database connection of the accounting session
             to which the Ledger belongs.
-            locking (bool): Whether to read the previous Ledger record with a locking read,
-            which sees the latest committed record whatever the transaction's snapshot. Used
-            when the hash is stored, not when it is verified. Defaults to False.
-            chain (str): The hash chain to hash under, 'legacy' or 'entity'. Defaults to the
-            configured one.
+            previous (Row | None): The predecessor row, already looked up
+                by the caller (``row.id``, ``row.hash``). When omitted
+                it is looked up here. Only used when the chain is
+                ``entity``: in ``legacy`` mode the row at ``id - 1``
+                is always used, as before.
+            locking (bool): Whether to read the previous Ledger record
+                with a locking read when it is looked up here, which
+                sees the latest committed record whatever the
+                transaction's snapshot. Used when the hash is stored,
+                not when it is verified. Defaults to False.
+            chain (str): The hash chain to hash under, 'legacy' or
+                'entity'. Defaults to the configured one.
 
         Returns:
-            str: The hash.
+            str: The hex digest of the Ledger's contents.
+
+        Raises:
+            ValueError: If the configured hashing algorithm is not in
+                SUPPORTED_HASH_ALGORITHMS.
         """
+        algorithm = _hashing_algorithm()
+
         if (chain or config.hashing.get("chain", "legacy")) == "entity":
-            # The previous Ledger record of the same Entity.
-            query = (
-                select(Ledger.hash)
-                .where(Ledger.entity_id == self.entity_id)
-                .where(Ledger.id < self.id)
-                .order_by(Ledger.id.desc())
-                .limit(1)
-            )
-            if locking:
-                query = query.with_for_update(read=True)
-            last = connection.execute(query).fetchone()
+            if previous is _UNSET:
+                previous = self.get_predecessor(connection, locking=locking)
+            predecessor_hash = previous.hash if previous else config.hashing["salt"]
         else:
             last = connection.execute(
                 select(Ledger).where(Ledger.id == self.id - 1)
             ).fetchone()
+            predecessor_hash = last.hash if last else config.hashing["salt"]
 
-        return getattr(hashlib, config.hashing["algorithm"])(
-            ",".join(
-                list(
-                    map(
-                        str,
-                        [
-                            self.transaction_date.replace(microsecond=0),
-                            self.entry_type,
-                            round(Decimal(self.amount), 4).normalize(),
-                            last.hash if last else config.hashing["salt"],
-                            self.entity_id,
-                            self.transaction_id,
-                            self.currency_id,
-                            self.post_account_id,
-                            self.folio_account_id,
-                            self.line_item_id,
-                            self.tax_id,
-                        ],
-                    )
-                )
-            ).encode()
-        ).hexdigest()
+        return _digest_hash(
+            algorithm, _hash_input_values(self, predecessor_hash)
+        )
+
+    @staticmethod
+    def rehash_from(connection, entity_id, start_id) -> None:
+        """Recompute the hash of a chain tail, in id order.
+
+        Every Ledger of the Entity with id >= ``start_id`` is
+        rehashed, together with its ``previous_hash_id``, using Core
+        reads and writes on the given connection. Only the hash and
+        the predecessor link are written: a rehash never touches
+        ``updated_at``, so erasing a Ledger does not mark its
+        successors as modified.
+
+        This exists only for the erase path in
+        ``SessionOverridesMixin.erase``: erasing a Ledger re-links
+        its successors against the new predecessor, and each
+        successor's hash takes its predecessor's hash as input, so
+        the tail must be rehashed for the chain to stay verifiable.
+        It is never run for an ordinary edit: a posted Ledger keeps
+        its hash, and an edit through the library fails verification
+        instead of being re-signed. In ``legacy`` mode each tail
+        row is rehashed against the row at ``id - 1``, as that
+        mode's hashes are computed; in ``entity`` mode the tail is
+        rehashed against the new predecessor chain.
+
+        Args:
+            connection (Connection): The database connection of the
+                accounting session.
+            entity_id (int): The Entity whose chain is rehashed.
+            start_id (int): The id of the first Ledger to rehash.
+        """
+        algorithm = _hashing_algorithm()
+        entity_chain = config.hashing.get("chain", "legacy") == "entity"
+        predecessor = connection.execute(
+            select(Ledger.id, Ledger.hash)
+            .where(Ledger.entity_id == entity_id)
+            .where(Ledger.id < start_id)
+            .order_by(Ledger.id.desc())
+            .limit(1)
+        ).first()
+        predecessor_id = predecessor.id if predecessor else None
+        predecessor_hash = (
+            predecessor.hash if predecessor else config.hashing["salt"]
+        )
+        tail = connection.execute(
+            select(
+                Ledger.id,
+                Ledger.transaction_date,
+                Ledger.entry_type,
+                Ledger.amount,
+                Ledger.entity_id,
+                Ledger.transaction_id,
+                Ledger.currency_id,
+                Ledger.post_account_id,
+                Ledger.folio_account_id,
+                Ledger.line_item_id,
+                Ledger.tax_id,
+            )
+            .where(Ledger.entity_id == entity_id)
+            .where(Ledger.id >= start_id)
+            .order_by(Ledger.id)
+        ).all()
+        for row in tail:
+            if not entity_chain:
+                last = connection.execute(
+                    select(Ledger.hash).where(Ledger.id == row.id - 1)
+                ).fetchone()
+                predecessor_hash = last.hash if last else config.hashing["salt"]
+            new_hash = _digest_hash(
+                algorithm, _hash_input_values(row, predecessor_hash)
+            )
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.id == row.id)
+                .values(hash=new_hash, previous_hash_id=predecessor_id)
+            )
+            predecessor_id = row.id
+            predecessor_hash = new_hash

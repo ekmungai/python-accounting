@@ -8,8 +8,16 @@ Unlike other similar libraries, Python Accounting focuses on the generation of F
 compatible with both IFRS and GAAP standards. 
 
 The library is designed to be fully customizable, supports multiple Entities (Companies), Account 
-Categorization, Transaction assignment, Opening Balances and Taxation. Transactions are also protected 
-against tampering via direct database changes ensuring the integrity of the Ledger. Apart from the standard
+Categorization, Transaction assignment, Opening Balances and Taxation. Each Entity's Ledgers form a
+per-entity hash chain: every Ledger records the id of the previous Ledger of the same Entity and hashes that
+Ledger's hash together with its own fields, so a change to any row is reported by the verification walk.
+The chain is a detection mechanism, not a write barrier: a change made directly in the database is possible,
+and it is only reported when the verification walk is run explicitly. Run `verify_ledger(session)` from
+`python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
+every read or commit. It returns one mismatch per bad Ledger, naming the Ledger id, the Entity, and the
+expected versus stored hash, and flags NULL hashes and broken predecessor links; an empty list means the
+chain verifies. `Transaction.is_secure` is the per-transaction check, and an unposted Transaction with no
+Ledgers reports False. Apart from the standard
 set of Financial Reports, the Library also provides convenient Receivable (Client) and Payable (Supplier) 
 such as Account Statements and Schedules, as well as an Aging Schedule for all outstanding balances grouped 
 by configurable time periods (Current, 31 - 90 days, 91 - 180 days etc).
