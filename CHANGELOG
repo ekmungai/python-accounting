@@ -9,6 +9,11 @@
   complete. Callers that relied on the implicit commit must now
   commit explicitly. Setting the Reporting Period already stopped
   committing in #49.
+- Timestamps are now stored as timezone-aware UTC: the stored wall
+  time of every `created_at` and `updated_at` is UTC, and an
+  explicit timestamp at construction that is naive or not UTC is
+  rejected with a `ValueError`. Existing rows hold the local times
+  they were written with; see Upgrading.
 
 ### Added
 
@@ -31,6 +36,20 @@
 
 - The Ledger hash is now assigned by an AccountingSession-scoped `after_flush` hook instead of a mapper-global `after_insert` listener, and `updated_at` is refreshed by an AccountingSession-scoped `before_flush` hook instead of a mapper-global `before_update` listener. A plain SQLAlchemy Session therefore gets no Ledger hash and no `updated_at` refresh, as the session-listener docstring promises. The `hash` column stays nullable on purpose: the hash is set in the same flush and transaction that creates the row, so no other transaction ever sees a NULL hash.
 - Foreign key constraints now have explicit names (`fk_<table>_<column>_<referred table>`), so the tables can be dropped and recreated on MySQL and PostgreSQL, where an unnamed constraint cannot be dropped.
+- `created_at` and `updated_at` are now stored as timezone-aware UTC
+  everywhere: every library timestamp is `datetime.now(timezone.utc)`,
+  an explicit timestamp at construction that is naive or not UTC is
+  rejected with a `ValueError`, and `updated_at` is refreshed in the
+  Core write paths as well as the ORM ones (the reporting-period
+  repair). Both columns are now `nullable=False` with a server
+  default, so a Core or direct SQL insert that omits them stores a
+  non-NULL value instead of NULL. The server default is a UTC
+  expression for each dialect: PostgreSQL `timezone('UTC', now())`,
+  MySQL and MariaDB `UTC_TIMESTAMP(6)`, SQLite `CURRENT_TIMESTAMP`
+  (which is already UTC). (The database drops the timezone on
+  storage, so a value read back is naive; its wall time is UTC.) No
+  `ON UPDATE` clause is used: the library refreshes `updated_at`
+  explicitly on every path.
 
 ### Upgrading
 
@@ -44,6 +63,57 @@
   On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
 - Post through a session from `get_session`. A plain SQLAlchemy Session no longer hashes new Ledger records, so they are stored with a NULL hash and fail `is_secure`, and it no longer refreshes `updated_at`.
 - Foreign key names apply to tables created from now on. Existing databases keep the names they were created with (on MySQL, for example, `account_ibfk_1`), so tools that compare constraint names, such as Alembic's autogenerate, may report the difference.
+- Timestamps: `created_at` and `updated_at` are now `NOT NULL` with
+  a server default. Existing deployments must add the constraint and
+  the default to the two columns on every table that carries them
+  (`recyclable`, `user`, `recycled`, `assignment`) — `create_all`
+  does not alter existing tables. Backfill any NULLs first, then
+  add the constraint and default. The server default is a UTC
+  expression for each dialect, so new rows store UTC wall times
+  even when the database server runs in another time zone. MySQL /
+  MariaDB:
+  ```sql
+  UPDATE recyclable SET created_at = COALESCE(created_at, UTC_TIMESTAMP(6)), updated_at = COALESCE(updated_at, UTC_TIMESTAMP(6));
+  UPDATE user SET created_at = COALESCE(created_at, UTC_TIMESTAMP(6)), updated_at = COALESCE(updated_at, UTC_TIMESTAMP(6));
+  UPDATE recycled SET created_at = COALESCE(created_at, UTC_TIMESTAMP(6)), updated_at = COALESCE(updated_at, UTC_TIMESTAMP(6));
+  UPDATE assignment SET created_at = COALESCE(created_at, UTC_TIMESTAMP(6)), updated_at = COALESCE(updated_at, UTC_TIMESTAMP(6));
+  ALTER TABLE recyclable
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6);
+  ALTER TABLE user
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6);
+  ALTER TABLE recycled
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6);
+  ALTER TABLE assignment
+    MODIFY created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    MODIFY updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6);
+  ```
+  PostgreSQL:
+  ```sql
+  UPDATE recyclable SET created_at = COALESCE(created_at, timezone('UTC', now())), updated_at = COALESCE(updated_at, timezone('UTC', now()));
+  UPDATE "user" SET created_at = COALESCE(created_at, timezone('UTC', now())), updated_at = COALESCE(updated_at, timezone('UTC', now()));
+  UPDATE recycled SET created_at = COALESCE(created_at, timezone('UTC', now())), updated_at = COALESCE(updated_at, timezone('UTC', now()));
+  UPDATE assignment SET created_at = COALESCE(created_at, timezone('UTC', now())), updated_at = COALESCE(updated_at, timezone('UTC', now()));
+  ALTER TABLE recyclable
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE "user"
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE recycled
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE assignment
+    ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET NOT NULL, ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ```
+  SQLite needs no DDL: its server default is `CURRENT_TIMESTAMP`,
+  which is already UTC, and existing rows keep the wall times they
+  were written with. The DDL above is verified by compiling the
+  table definition for each dialect in the test suite; running it
+  against live MySQL and PostgreSQL is not re-proven here.
 
 ## 2.1.0 - 2026-10-30
 

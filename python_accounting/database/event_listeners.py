@@ -10,7 +10,7 @@ This mixin provides logic for handling events in sqlalchemy's orm lifecycle
 that are relevant to accounting.
 
 """
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import event, orm, and_, update, inspect
 
@@ -161,7 +161,7 @@ class EventListenersMixin:
         # change.
         for model in list(self.dirty):
             if isinstance(model, Base):
-                model.updated_at = datetime.now()
+                model.updated_at = datetime.now(timezone.utc)
 
     def _set_ledger_hashes(self, flush_context) -> None:
         # Session-scoped replacement for the old mapper-global

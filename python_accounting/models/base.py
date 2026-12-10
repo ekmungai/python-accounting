@@ -9,12 +9,44 @@
 Represents the Base class for accounting models.
 
 """
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import DateTime, MetaData
 from sqlalchemy.types import DECIMAL
 from sqlalchemy.dialects import mysql
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, declared_attr
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, declared_attr, validates
+from sqlalchemy.sql.expression import FunctionElement
 from python_accounting.config import config
+
+
+class UtcNow(FunctionElement):  # pylint: disable=abstract-method,too-many-ancestors
+    """The current UTC time, as a server-side default.
+
+    Compiled per dialect: PostgreSQL `timezone('UTC', now())`, MySQL
+    and MariaDB `UTC_TIMESTAMP(6)`, anything else `CURRENT_TIMESTAMP`
+    (which is already UTC on SQLite). The Python-side `func.now()`
+    is not used: it gives the database server's local time on
+    PostgreSQL and MySQL, which would put Core inserts in a
+    different time zone from ORM rows.
+    """
+
+    type = DateTime()
+    inherit_cache = True
+
+
+@compiles(UtcNow)
+def _utc_now_default(element, compiler, **kwargs):  # pylint: disable=unused-argument
+    return "CURRENT_TIMESTAMP"
+
+
+@compiles(UtcNow, "postgresql")
+def _utc_now_postgresql(element, compiler, **kwargs):  # pylint: disable=unused-argument
+    return "timezone('UTC', now())"
+
+
+@compiles(UtcNow, "mysql", "mariadb")
+def _utc_now_mysql(element, compiler, **kwargs):  # pylint: disable=unused-argument
+    return "UTC_TIMESTAMP(6)"
 
 
 def amount_type() -> DECIMAL:
@@ -67,14 +99,54 @@ class Base(DeclarativeBase):
     """
     id (int): The primary key of the model database record.
     """
-    created_at: Mapped[datetime] = mapped_column(default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        server_default=UtcNow(),
+    )
     """
     created_at (datetime): The time the database record was created.
+
+    Stored as timezone-aware UTC. The Python-side default supplies
+    it for ORM inserts; the server default supplies it for Core or
+    direct SQL inserts that omit the column, so the column is never
+    NULL. (The database drops the timezone on storage, so a value
+    read back is naive; its wall time is UTC.)
     """
-    updated_at: Mapped[datetime] = mapped_column(default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        server_default=UtcNow(),
+    )
     """
     updated_at (datetime): The time the database record was last modified.
+
+    Stored as timezone-aware UTC, as for created_at. It is refreshed
+    by the AccountingSession before_flush hook for ORM writes and
+    explicitly in the Core write paths (the reporting-period repair),
+    so no write path leaves it stale.
     """
+
+    @validates("created_at", "updated_at")
+    def _validate_utc_timestamp(self, key, value):
+        """Reject an explicit timestamp that is naive or not UTC.
+
+        Callers must not supply their own timestamps in local time:
+        a naive value has no timezone to interpret, and a non-UTC
+        value would be stored as a UTC wall time it is not. The
+        library's own defaults and refreshes always pass aware UTC.
+        Values read back from the database bypass validation (loads
+        do not go through validators), so the naive wall times the
+        database returns are not rejected here.
+        """
+        if value is None:
+            return value
+        if value.tzinfo is None or value.utcoffset() != timedelta(0):
+            raise ValueError(
+                f"{key} must be a timezone-aware UTC datetime, "
+                f"got {value!r}."
+            )
+        return value
 
     @declared_attr.directive
     def __tablename__(cls) -> str:  # pylint: disable=no-self-argument
