@@ -281,7 +281,8 @@ class Transaction(IsolatingMixin, Recyclable):
         return (
             query.filter(Ledger.entry_type == Balance.BalanceType.DEBIT).scalar()
             or 0
-            - query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
+        ) - (
+            query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
             or 0
         )
 

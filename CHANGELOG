@@ -10,6 +10,14 @@
 - Adding the first record of a session, or the first record in a new year, no longer commits the session. The new Reporting Period is committed or rolled back with the caller's work. A session whose Entity was rolled back chooses its Entity again from the next record added (#48, #49).
 - With `chain = "entity"`, sessions posting for the same Entity at once no longer link Ledger records to the wrong predecessor, which made `is_secure` fail on records nobody changed. Posting locks the Entity's row until the session ends; on MySQL and MariaDB, from the first record of the Entity the session inserts, so that two sessions can't deadlock. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error and must post again. `legacy` keeps the race, as its link, the record whose id is one less, can belong to any Entity (#52).
 - `ledger` has an index on `(entity_id, id)`, so the entity hash chain finds the previous Ledger record of an Entity without scanning past other Entities' records. The lookup runs on every Ledger insert and every `is_secure` check (#51).
+- Core data changes (UPDATE, DELETE) issued through an AccountingSession no longer crash in the entity filter listener, which read `column_descriptions` without checking the statement kind. Bulk UPDATE and DELETE are confined to the session's Entity, as queries are; they do not apply the soft-delete filter, so they also change that Entity's soft-deleted records.
+- The test fixture no longer reads `DATABASE_URL`, which many applications set for their own database, and refuses to drop tables in a database whose name contains neither `test` nor `scratch`. Use `PYTHON_ACCOUNTING_TEST_DATABASE_URL` to run the suite against a live MySQL or PostgreSQL test database.
+- `Transaction.contribution()` now subtracts the credit side. The expression parsed as `debit or (0 - credit) or 0`, so whenever the debit sum was nonzero it was returned on its own and the credit sum was never subtracted.
+
+### Changed
+
+- The Ledger hash is now assigned by an AccountingSession-scoped `after_flush` hook instead of a mapper-global `after_insert` listener, and `updated_at` is refreshed by an AccountingSession-scoped `before_flush` hook instead of a mapper-global `before_update` listener. A plain SQLAlchemy Session therefore gets no Ledger hash and no `updated_at` refresh, as the session-listener docstring promises. The `hash` column stays nullable on purpose: the hash is set in the same flush and transaction that creates the row, so no other transaction ever sees a NULL hash.
+- Foreign key constraints now have explicit names (`fk_<table>_<column>_<referred table>`), so the tables can be dropped and recreated on MySQL and PostgreSQL, where an unnamed constraint cannot be dropped.
 
 ### Upgrading
 

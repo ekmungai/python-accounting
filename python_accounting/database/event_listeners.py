@@ -15,6 +15,7 @@ from datetime import datetime
 from sqlalchemy import event, orm, and_, update, inspect
 
 from python_accounting.models import (
+    Base,
     Entity,
     Recyclable,
     Transaction,
@@ -48,13 +49,33 @@ class EventListenersMixin:
 
     The session listeners are registered on the accounting session class by
     `register_listeners`, so that other sessions in the same application are not affected.
+    That boundary now covers the hash assignment and the timestamp
+    refresh as well: both are session events on AccountingSession only,
+    so a plain SQLAlchemy Session inserting a Ledger gets no hash and
+    no `updated_at` refresh. (The `created_at` / `updated_at` column
+    defaults are mapping-level, not listeners, so a plain Session
+    still gets creation timestamps from them.)
     """
 
     def _add_filtering_criteria(  # pylint: disable=no-self-argument
         execute_state,
     ) -> None:
-        # Recycling filter
-        if _filter_options(execute_state, "include_deleted"):
+        # Bulk UPDATE and DELETE through the session keep the Entity
+        # filter below, so they can only change the session Entity's
+        # rows. They skip only the soft-delete (recycling) filter:
+        # deleted_at lives on the recyclable table, so adding that
+        # filter would produce a multi-table DELETE SQLite cannot
+        # execute, and bulk DML therefore also changes soft-deleted
+        # rows of the session's Entity. DML carries no
+        # column_descriptions; its target is in entity_description.
+        is_dml = execute_state.is_update or execute_state.is_delete
+        if not is_dml and not hasattr(
+            execute_state.statement, "column_descriptions"
+        ):
+            return
+
+        # Recycling filter (SELECT-like statements only, see above)
+        if not is_dml and _filter_options(execute_state, "include_deleted"):
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
                     Recyclable,
@@ -69,10 +90,11 @@ class EventListenersMixin:
             )
 
         # Entity filter
-        if (
-            _filter_options(execute_state, "ignore_isolation")
-            and execute_state.statement.column_descriptions[0]["type"] is not Entity
-        ):
+        if is_dml:
+            target = execute_state.statement.entity_description.get("type")
+        else:
+            target = execute_state.statement.column_descriptions[0]["type"]
+        if _filter_options(execute_state, "ignore_isolation") and target is not Entity:
             session_entity_id = execute_state.session.entity.id
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
@@ -124,15 +146,38 @@ class EventListenersMixin:
                 )
             )
 
-    @event.listens_for(Ledger, "after_insert")
-    def _set_ledger_hash(  # pylint: disable=no-self-argument
-        mapper, connection, target
-    ):
-        connection.execute(
-            update(Ledger)
-            .where(Ledger.id == target.id)
-            .values(hash=target.get_hash(connection, locking=True))
-        )
+    def _refresh_updated_at(self, _, __) -> None:
+        # Session-scoped replacement for the old mapper-global
+        # before_update listener in models/base.py: only objects the
+        # accounting session is flushing get a refreshed timestamp.
+        # A column onupdate is not enough: for models that inherit
+        # from Recyclable, `updated_at` is on the recyclable table,
+        # which is not updated when only the model's own columns
+        # change.
+        for model in list(self.dirty):
+            if isinstance(model, Base):
+                model.updated_at = datetime.now()
+
+    def _set_ledger_hashes(self, flush_context) -> None:
+        # Session-scoped replacement for the old mapper-global
+        # Ledger after_insert listener: the hash is computed in
+        # after_flush, where the INSERTs have run and the row ids are
+        # assigned, and the hash UPDATEs are emitted in the same flush
+        # and transaction, so no other transaction ever sees a NULL
+        # hash. Ledgers are hashed in id order so each row's
+        # predecessor hash is already stored when its own hash is
+        # computed.
+        # pylint: disable=unused-argument
+        ledgers = [model for model in self.new if isinstance(model, Ledger)]
+        if not ledgers:
+            return
+        connection = self.connection()
+        for ledger in sorted(ledgers, key=lambda row: row.id):
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.id == ledger.id)
+                .values(hash=ledger.get_hash(connection, locking=True))
+            )
 
     def _lock_entity_chains(self, _, __) -> None:
         # With the entity chain, a Ledger record hashes from the previous Ledger record of its
@@ -198,3 +243,7 @@ def register_listeners(session_class) -> None:
     event.listen(
         session_class, "before_flush", EventListenersMixin._lock_entity_chains
     )
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._refresh_updated_at
+    )
+    event.listen(session_class, "after_flush", EventListenersMixin._set_ledger_hashes)

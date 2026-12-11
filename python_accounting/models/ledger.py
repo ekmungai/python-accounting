@@ -43,7 +43,13 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     amount: Mapped[Decimal] = mapped_column(amount_type())
     """(Decimal): The amount posted to the Ledger by the entry."""
     hash: Mapped[str] = mapped_column(String(500), nullable=True)
-    """(str): The encoded contents of the Ledger entry."""
+    """(str): The encoded contents of the Ledger entry.
+
+    Deliberately nullable: the hash is set in the same flush and
+    transaction that creates the row (AccountingSession after_flush),
+    so no other transaction ever sees a NULL hash, and the
+    verification walk flags any Ledger with a NULL hash as a failure.
+    """
     transaction_id: Mapped[int] = mapped_column(
         ForeignKey("transaction.id", ondelete="RESTRICT")
     )
