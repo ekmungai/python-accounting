@@ -134,12 +134,17 @@ class EventListenersMixin:
             .values(hash=target.get_hash(connection, locking=True))
         )
 
-    def _lock_entity_chains(self, _, __) -> None:
-        # With the entity chain, a Ledger record hashes from the previous Ledger record of its
-        # Entity. Two sessions posting for the same Entity at once would each miss the other's
-        # uncommitted records, so their hashes would link to the wrong predecessors. Before any
-        # new Ledger record is inserted (and its id allocated), each of their Entities' rows is
-        # locked until the transaction ends, so posting for an Entity is serialised.
+    def _lock_entities(self, _, __) -> None:
+        # Numbering: a new Transaction is numbered from the highest number its Entity has used
+        # (Transaction._transaction_no). Two sessions numbering at once would both pick the same
+        # one (#58), so the Entity of every Transaction about to be numbered is locked first,
+        # whatever the hash chain. This listener runs before validation, which numbers them.
+        #
+        # Hashing: with the entity chain, a Ledger record hashes from the previous Ledger record of
+        # its Entity. Two sessions posting for the same Entity at once would each miss the other's
+        # uncommitted records, so their hashes would link to the wrong predecessors. Before any new
+        # Ledger record is inserted (and its id allocated), each of their Entities' rows is locked
+        # until the transaction ends, so posting for an Entity is serialised.
         #
         # The lock is a no-op UPDATE rather than SELECT ... FOR UPDATE: under PostgreSQL's
         # REPEATABLE READ and SERIALIZABLE, a session that waited for another to commit then
@@ -149,16 +154,22 @@ class EventListenersMixin:
         # (InnoDB's foreign key check), held until the transaction ends. Two sessions holding it
         # would deadlock when both then asked for the exclusive lock to post, so there the lock
         # is taken before the first record of the Entity is inserted, not just before a Ledger.
-        if config.hashing.get("chain", "legacy") != "entity":
-            return
-        every_insert = _locks_before_every_insert(self)
         entity_ids = {
             model.entity_id
-            for model in self.new
-            if (isinstance(model, Ledger) or every_insert)
-            and isinstance(model, IsolatingMixin)
+            for model in list(self.new) + list(self.dirty)
+            if isinstance(model, Transaction)
+            and not model.transaction_no
             and model.entity_id is not None
         }
+        if config.hashing.get("chain", "legacy") == "entity":
+            every_insert = _locks_before_every_insert(self)
+            entity_ids |= {
+                model.entity_id
+                for model in self.new
+                if (isinstance(model, Ledger) or every_insert)
+                and isinstance(model, IsolatingMixin)
+                and model.entity_id is not None
+            }
         if not entity_ids:
             return
         connection = self.connection()
@@ -194,7 +205,6 @@ def register_listeners(session_class) -> None:
     event.listen(
         session_class, "transient_to_pending", EventListenersMixin._set_object_index
     )
+    # The Entity locks come first: validation numbers new Transactions under them.
+    event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)
     event.listen(session_class, "before_flush", EventListenersMixin._validate_model)
-    event.listen(
-        session_class, "before_flush", EventListenersMixin._lock_entity_chains
-    )
