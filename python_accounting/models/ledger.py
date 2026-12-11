@@ -237,7 +237,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         else:
             Ledger._post_simple(session, transaction)
 
-    def get_hash(self, connection, locking=False) -> None:
+    def get_hash(self, connection, locking=False, chain=None) -> str:
         """
         Calculate the hash of the Ledger.
 
@@ -247,11 +247,13 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             locking (bool): Whether to read the previous Ledger record with a locking read,
             which sees the latest committed record whatever the transaction's snapshot. Used
             when the hash is stored, not when it is verified. Defaults to False.
+            chain (str): The hash chain to hash under, 'legacy' or 'entity'. Defaults to the
+            configured one.
 
         Returns:
-            None
+            str: The hash.
         """
-        if config.hashing.get("chain", "legacy") == "entity":
+        if (chain or config.hashing.get("chain", "legacy")) == "entity":
             # The previous Ledger record of the same Entity.
             query = (
                 select(Ledger.hash)
