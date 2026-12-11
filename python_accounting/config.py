@@ -63,8 +63,7 @@ class Config:
             and MariaDB the lock is taken before the first record of the Entity is inserted, so
             other sessions writing records of that Entity also wait. Under PostgreSQL's
             REPEATABLE READ or SERIALIZABLE, the session that waited fails with a serialization
-            error instead, and must roll back and post again. Transactions of the same type
-            recorded at once in two sessions still get the same number (#58).
+            error instead, and must roll back and post again.
         }
     """
     dates: dict
