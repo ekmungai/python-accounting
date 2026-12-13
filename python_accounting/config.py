@@ -40,7 +40,12 @@ class Config:
             include_deleted (bool): Whether to include soft deleted records in query results.
             Defaults to false. 
             ignore_isolation (bool): Whether to include records from all entities in query
-            results.
+            results. Bulk UPDATE and DELETE of a model through a session, such as
+            `update(Account)`, are likewise confined to the session's Entity, but they also
+            change that Entity's soft-deleted records, as the soft-delete filter does not
+            apply to them. Statements on a table, such as `update(Account.__table__)`, are
+            not filtered, as with queries. A bulk DELETE of a recyclable model leaves its
+            `recyclable` row.
             Defaults to false.
         }
     """
@@ -63,8 +68,7 @@ class Config:
             and MariaDB the lock is taken before the first record of the Entity is inserted, so
             other sessions writing records of that Entity also wait. Under PostgreSQL's
             REPEATABLE READ or SERIALIZABLE, the session that waited fails with a serialization
-            error instead, and must roll back and post again. Transactions of the same type
-            recorded at once in two sessions still get the same number (#58).
+            error instead, and must roll back and post again.
         }
     """
     dates: dict
@@ -133,7 +137,7 @@ class Config:
             url (str): The database connection string.
             echo (bool): Whether to output the SqlAlchemy generated queries to the console. Defaults to false.
             include_deleted (bool): Whether to include soft deleted records in query results. Defaults to false.
-            ignore_isolation (bool): Whether to include records from all entities in query results. Defaults to false.
+            ignore_isolation (bool): Whether to include records from all entities in query results. Bulk UPDATE and DELETE of a model through a session, such as `update(Account)`, are likewise confined to the session's Entity, but they also change that Entity's soft-deleted records. Statements on a table, such as `update(Account.__table__)`, are not filtered. Defaults to false.
         """
         # pylint: enable = line-too-long
         self.database["url"] = url
