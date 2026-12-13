@@ -77,18 +77,18 @@ def test_on_mysql_the_entity_is_locked_before_its_first_insert(
 
 
 def test_on_other_databases_only_ledger_inserts_take_the_lock(
-    monkeypatch, engine, session, accounts, post_document
+    monkeypatch, engine, session, accounts
 ):
-    """Elsewhere, recording a Transaction without posting it takes no lock."""
+    """Elsewhere, adding records other than Ledgers and new Transactions takes no lock."""
     monkeypatch.setitem(config.hashing, "chain", "entity")
     monkeypatch.setattr(event_listeners, "_locks_before_every_insert", lambda _: False)
     bank, _ = accounts
     executed = _record(engine, "before_cursor_execute")
     session.add(
-        JournalEntry(
-            narration="Not posted",
-            transaction_date=datetime.now(),
-            account_id=bank.id,
+        Account(
+            name="Petty Cash",
+            account_type=Account.AccountType.BANK,
+            currency_id=bank.currency_id,
             entity_id=bank.entity_id,
         )
     )
@@ -96,12 +96,25 @@ def test_on_other_databases_only_ledger_inserts_take_the_lock(
     assert not [args for args in executed if args[2].startswith("UPDATE entity")]
 
 
-def test_legacy_chain_takes_no_lock(monkeypatch, engine, session, accounts, post_document):
-    """The legacy chain posts as before, without locking the Entity."""
+def test_legacy_chain_takes_no_lock(monkeypatch, engine, session, accounts):
+    """The legacy chain posts a numbered Transaction without locking the Entity."""
     monkeypatch.setitem(config.hashing, "chain", "legacy")
     bank, revenue = accounts
+    document = JournalEntry(
+        narration="Numbered before posting",
+        transaction_date=datetime.now(),
+        account_id=bank.id,
+        entity_id=bank.entity_id,
+    )
+    line = LineItem(
+        narration="Line", account_id=revenue.id, amount=Decimal("100"), entity_id=bank.entity_id
+    )
+    session.add_all([document, line])
+    session.flush()
+    document.line_items.add(line)
+    session.commit()  # numbering locked the Entity until here
     executed = _record(engine, "before_cursor_execute")
-    post_document(JournalEntry, bank, revenue, datetime.now(), "100")
+    document.post(session)
     session.commit()
     assert not [args for args in executed if args[2].startswith("UPDATE entity")]
 

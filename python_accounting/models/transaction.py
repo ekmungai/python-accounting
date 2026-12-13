@@ -22,6 +22,7 @@ from sqlalchemy import (
     func,
     UniqueConstraint,
     inspect,
+    select,
 )
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
@@ -210,19 +211,37 @@ class Transaction(IsolatingMixin, Recyclable):
         return account
 
     def _transaction_no(self, session, transaction_type, reporting_period) -> str:
-        next_id = (
-            session.query(Transaction)
-            .filter(Transaction.transaction_type == transaction_type)
-            .filter(Transaction.transaction_date > reporting_period.interval()["start"])
-            .execution_options(include_deleted=True)
-            .filter(Transaction.entity_id == self.entity_id)
-            .count()
-        ) + getattr(self, "session_index", 1)
-
+        # Numbers run per prefix and Reporting Period, e.g. JN01/0001, and are unique per
+        # Entity. The next one follows the highest number in use rather than a count of
+        # Transactions, so a Transaction numbered by hand or moved to another date can't make
+        # the count land on a number that is already taken. The Entity is locked by the
+        # session's before_flush listener, and the read is a locking read, so it sees every
+        # committed number even under MySQL's REPEATABLE READ snapshot (#58).
         prefix = config.transactions["types"][transaction_type.name][
             "transaction_no_prefix"
         ]
-        return f"{prefix}{reporting_period.period_count:02}/{next_id:04}"
+        period_prefix = f"{prefix}{reporting_period.period_count:02}/"
+        numbers = session.scalars(
+            select(Transaction.transaction_no)
+            .where(Transaction.entity_id == self.entity_id)
+            .where(Transaction.transaction_no.startswith(period_prefix, autoescape=True))
+            .order_by(
+                func.length(Transaction.transaction_no).desc(),  # pylint: disable=not-callable
+                Transaction.transaction_no.desc(),
+            )
+            .limit(20)
+            .with_for_update(read=True)
+            .execution_options(include_deleted=True)
+        )
+        last = next(
+            (
+                int(number[len(period_prefix) :])
+                for number in numbers
+                if number[len(period_prefix) :].isdigit()
+            ),
+            0,
+        )
+        return f"{period_prefix}{last + getattr(self, 'session_index', 1):04}"
 
     def is_secure(self, session) -> bool:
         """Verify that the Transaction's Ledgers have not been tampered with."""
