@@ -32,9 +32,11 @@ def rehash_ledgers(session, from_chain: str, to_chain: str) -> int:
     """
     Re-hash every Ledger record of every Entity under a new hash chain.
 
-    Run it while nothing else posts, then set the chain to `to_chain` (`chain` under
-    `[hashing]` in config.toml, or `config.configure_hashing(chain=...)`) before posting
-    again, and commit. The salt and algorithm are the configured ones.
+    Run it while nothing else posts, then set the chain to `to_chain` before posting again,
+    and commit. Set `chain` under `[hashing]` in config.toml, or call
+    `config.configure_hashing(salt=config.hashing["salt"],
+    algorithm=config.hashing["algorithm"], chain=to_chain)`: `configure_hashing` resets any
+    salt or algorithm it isn't given, and the records are re-hashed with the configured ones.
 
     Args:
         session (Session): The accounting session. It is flushed, not committed.

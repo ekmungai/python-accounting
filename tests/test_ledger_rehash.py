@@ -1,6 +1,8 @@
 """Re-hashing existing Ledger records when switching the hash chain (#53)."""
 
+import re
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select, update
@@ -72,14 +74,9 @@ def test_legacy_to_entity(monkeypatch, session, documents):
     monkeypatch.setitem(config.hashing, "chain", "entity")
     assert not _all_secure(session, documents)  # what switching without re-hashing does
 
-    try:
-        assert rehash_ledgers(session, "legacy", "entity") >= 8
-        session.commit()
-        assert _all_secure(session, documents)
-    finally:
-        # On PostgreSQL and MySQL the database outlives the test (#57).
-        rehash_ledgers(session, "entity", "legacy")
-        session.commit()
+    assert rehash_ledgers(session, "legacy", "entity") >= 8
+    session.commit()
+    assert _all_secure(session, documents)
 
 
 def test_entity_to_legacy(monkeypatch, session, documents):
@@ -96,26 +93,18 @@ def test_entity_to_legacy(monkeypatch, session, documents):
 def test_refuses_when_a_record_fails_verification(session, documents):
     """A record changed outside the library fails the check, and nothing is re-hashed."""
     ledger = documents[1].ledgers[0]
-    ledger_id, amount = ledger.id, ledger.amount
+    ledger_id = ledger.id
     session.connection().execute(
         update(Ledger).where(Ledger.id == ledger_id).values(amount=999)
     )
     session.commit()
     session.expire_all()
     before = _hashes(session)
-    try:
-        with pytest.raises(UnverifiedLedgersError) as error:
-            rehash_ledgers(session, "legacy", "entity")
-        assert error.value.ledger_ids == [ledger_id]
-        assert str(ledger_id) in str(error.value)
-        assert _hashes(session) == before
-    finally:
-        # On PostgreSQL and MySQL the database outlives the test (#57).
-        session.rollback()
-        session.connection().execute(
-            update(Ledger).where(Ledger.id == ledger_id).values(amount=amount)
-        )
-        session.commit()
+    with pytest.raises(UnverifiedLedgersError) as error:
+        rehash_ledgers(session, "legacy", "entity")
+    assert error.value.ledger_ids == [ledger_id]
+    assert str(ledger_id) in str(error.value)
+    assert _hashes(session) == before
 
 
 def test_does_not_commit(monkeypatch, session, documents):
@@ -133,3 +122,30 @@ def test_rejects_an_unknown_chain(session):
     """A misspelt chain raises before anything is read."""
     with pytest.raises(ValueError):
         rehash_ledgers(session, "legacy", "Entity")
+
+
+@pytest.fixture
+def own_hashing(monkeypatch):
+    """A salt and algorithm other than the defaults and the README's example."""
+    monkeypatch.setitem(config.hashing, "salt", "our own salt")
+    monkeypatch.setitem(config.hashing, "algorithm", "sha512")
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+
+
+def _readme_switch_steps() -> str:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", readme, re.DOTALL)
+    return next(block for block in blocks if "rehash_ledgers(session" in block)
+
+
+def test_readme_steps_keep_the_salt_and_algorithm(own_hashing, session, documents):
+    """The README's switch steps, run as written, leave every Transaction verifying."""
+    assert config.hashing["salt"] == "our own salt"
+    assert _all_secure(session, documents)  # posted under the own salt and algorithm
+
+    exec(_readme_switch_steps(), {"session": session})  # pylint: disable=exec-used
+
+    assert config.hashing["chain"] == "entity"
+    assert config.hashing["salt"] == "our own salt"
+    assert config.hashing["algorithm"] == "sha512"
+    assert _all_secure(session, documents)

@@ -480,9 +480,14 @@ from python_accounting.config import config
 from python_accounting.utils.ledger_rehash import rehash_ledgers
 
 rehashed = rehash_ledgers(session, from_chain="legacy", to_chain="entity")
-config.configure_hashing(salt="a secret salt", chain="entity")  # and in config.toml
+# Change only the chain: configure_hashing resets any salt or algorithm it isn't given.
+config.configure_hashing(
+    salt=config.hashing["salt"], algorithm=config.hashing["algorithm"], chain="entity"
+)
 session.commit()
 ```
+
+Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
 
 Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so widen their columns yourself:
 
