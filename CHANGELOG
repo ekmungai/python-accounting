@@ -4,6 +4,7 @@
 
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
 - `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 13, so amounts below one billion, as before, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
+- `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53).
 
 ### Fixes
 

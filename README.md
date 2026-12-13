@@ -473,6 +473,22 @@ config.configure_dates(long="%d %B %Y")
 
 `chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting. With `entity`, posting locks the Entity's row until the session commits or rolls back, so sessions posting for the same Entity at once take turns, and each Ledger record links to the one before it. On MySQL and MariaDB the lock is taken before the first record of the Entity is inserted, not just before posting, so other sessions writing records of that Entity also wait until the session ends. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error instead; roll back and post again. Whatever the chain, recording a new Transaction also locks its Entity until the session ends, so two sessions can't give Transactions the same number. The number follows the highest one in use for its prefix and Reporting Period, such as `JN01/0007`, so numbers given by hand don't clash with later ones (#58).
 
+To switch the chain of a database that already has Ledger records, re-hash them, as records verify only under the chain they were hashed with. `rehash_ledgers` first checks every record of every Entity under the old chain and changes nothing if any fails, listing their ids, so it can't approve a record that was changed. It doesn't commit; run it while nothing else posts:
+
+```python
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+rehashed = rehash_ledgers(session, from_chain="legacy", to_chain="entity")
+# Change only the chain: configure_hashing resets any salt or algorithm it isn't given.
+config.configure_hashing(
+    salt=config.hashing["salt"], algorithm=config.hashing["algorithm"], chain="entity"
+)
+session.commit()
+```
+
+Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
+
 Amount and quantity columns hold 13 digits, 4 of them decimals, so amounts below one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so widen their columns yourself:
 
 ```python

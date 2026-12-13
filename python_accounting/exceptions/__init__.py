@@ -426,3 +426,24 @@ class MixedAssignmentError(AccountingExeption):
     def __init__(self, previous: str, current: str) -> None:
         self.message = f"A Transaction that has been {previous} cannot be {current}."
         super().__init__()
+
+
+class UnverifiedLedgersError(AccountingExeption):
+    """
+    Some Ledger records fail verification under the hash chain they are said to be hashed
+    with, so re-hashing them would approve whatever changed them.
+
+    Args:
+        ledger_ids (list): The ids of the Ledger records that fail verification.
+        chain (str): The chain they were checked under.
+    """
+
+    def __init__(self, ledger_ids: list, chain: str, shown: int = 20) -> None:
+        self.ledger_ids = ledger_ids
+        listed = ", ".join(str(ledger_id) for ledger_id in ledger_ids[:shown])
+        more = f" and {len(ledger_ids) - shown} more" if len(ledger_ids) > shown else ""
+        self.message = (
+            f"{len(ledger_ids)} Ledger records fail verification under the '{chain}' chain"
+            f" (ids {listed}{more}). Nothing was re-hashed."
+        )
+        super().__init__()
