@@ -10,7 +10,7 @@ Represents the Base class for accounting models.
 
 """
 from datetime import datetime
-from sqlalchemy import DateTime, event
+from sqlalchemy import DateTime, MetaData
 from sqlalchemy.types import DECIMAL
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, declared_attr
@@ -44,6 +44,19 @@ def amount_type() -> DECIMAL:
 class Base(DeclarativeBase):
     """The accounting model base class"""
 
+    # Foreign keys get deterministic names, so the test fixture can
+    # drop the tables on MySQL and PostgreSQL: drop_all emits DROP
+    # CONSTRAINT for the deferred entity_id foreign keys, and the
+    # compilers refuse to emit the drop for an unnamed constraint.
+    # The name is per table, column, and referred table, so it is
+    # unique on every backend, including MySQL, which needs
+    # constraint names unique across the schema.
+    metadata = MetaData(
+        naming_convention={
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        }
+    )
+
     # MySQL rounds DATETIME to the second by default, which changes the dates that
     # Ledger hashes are verified against.
     type_annotation_map = {
@@ -68,12 +81,8 @@ class Base(DeclarativeBase):
         return cls.__name__.lower()
 
 
-@event.listens_for(Base, "before_update", propagate=True)
-def _set_updated_at(mapper, connection, target) -> None:  # pylint: disable=unused-argument
-    """
-    Records the modification time of an updated model.
-
-    A column `onupdate` is not enough: for models that inherit from Recyclable, `updated_at` is on
-    the recyclable table, which is not updated when only the model's own columns change.
-    """
-    target.updated_at = datetime.now()
+# Note: there is no mapper-global before_update timestamp listener
+# here any more. The `updated_at` refresh lives in the
+# AccountingSession-scoped before_flush hook
+# (database/event_listeners.py), so a plain Session no longer gets
+# library timestamps refreshed on update.
