@@ -68,6 +68,11 @@ class EventListenersMixin:
         # execute, and bulk DML therefore also changes soft-deleted
         # rows of the session's Entity. DML carries no
         # column_descriptions; its target is in entity_description.
+        # Loader criteria only apply to ORM statements: DML on a table,
+        # such as update(Account.__table__), is not filtered, as a
+        # select of a table is not. A bulk DELETE of a joined-table
+        # model deletes the model's own row only, leaving its
+        # recyclable row.
         is_dml = execute_state.is_update or execute_state.is_delete
         if not is_dml and not hasattr(
             execute_state.statement, "column_descriptions"
