@@ -20,6 +20,9 @@ class Note(OtherBase):  # pylint: disable=too-few-public-methods
 
 def test_plain_session_beside_accounting_session(engine, session, entity, currency):
     """A plain Session can add and query its own models while an accounting session is in use."""
+    # The engine fixture drops only the accounting tables, so on a persistent test database
+    # this test's own table would keep the rows of earlier runs.
+    OtherBase.metadata.drop_all(engine)
     OtherBase.metadata.create_all(engine)
 
     with Session(engine) as plain:
