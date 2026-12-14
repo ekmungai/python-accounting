@@ -246,6 +246,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             Ledger._post_compound(session, transaction)
         else:
             Ledger._post_simple(session, transaction)
+        session.flush()
 
     def get_hash(self, connection, locking=False, chain=None) -> str:
         """

@@ -321,3 +321,29 @@ def test_repair_rolls_back_on_failure(
         repair(session, find(session))
 
     assert balance.reporting_period_id == early.id
+
+
+def test_repair_is_visible_before_commit_and_not_committed(
+    session, entity, currency, freeze_today
+):
+    """The session sees the repair at once, and a rollback undoes it"""
+
+    freeze_today(YEAR, 3, 15)
+    entity.year_start = 7
+    session.commit()
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    balance = _balance(session, entity, bank)
+    period_id = entity.reporting_period_id
+
+    assert repair(session, find(session)) == 1
+
+    assert list(_periods(session)) == [YEAR - 1]
+    assert entity.reporting_period.interval()["start"] == datetime(YEAR - 1, 7, 1)
+    assert balance.transaction_no.endswith(str(YEAR - 1))
+
+    session.rollback()
+
+    assert list(_periods(session)) == [YEAR]
+    assert entity.reporting_period_id == period_id
+    assert balance.transaction_no.endswith(str(YEAR))
+

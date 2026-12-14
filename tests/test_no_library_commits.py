@@ -10,7 +10,6 @@ not commit: work done before the call is still rolled back afterwards.
 from datetime import datetime
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import select
 
 from python_accounting.database.session import get_session
@@ -145,9 +144,7 @@ def test_failed_compound_posting_leaves_nothing_committed(
     session.flush()
 
     transaction.post(session)
-    # The caller's unit of work fails after posting.
-    with pytest.raises(RuntimeError):
-        raise RuntimeError("simulated later failure")
+    # The caller's unit of work fails after posting, so it rolls back.
     session.rollback()
 
     assert _ledgers_for(session, transaction.id) == []
@@ -273,6 +270,103 @@ def test_repair_does_not_commit(session, entity, currency):
     session.add(pending)
 
     assert repair(session, Findings()) == 0
+    pending_id = pending.id
     session.rollback()
 
-    assert session.get(Account, pending.id) is None
+    assert session.get(Account, pending_id) is None
+
+
+def test_delete_and_restore_twice_in_one_transaction(session, entity):
+    """Each restore marks the Recycled record of the delete it undoes."""
+    spare = Currency(name="Spare", code="SPR", entity_id=entity.id)
+    session.add(spare)
+    session.commit()
+
+    session.delete(spare)
+    session.restore(spare)
+    session.delete(spare)
+    session.restore(spare)
+    session.commit()
+
+    assert len(spare.history) == 2
+    assert all(recycled.restored_at is not None for recycled in spare.history)
+
+
+def test_restore_after_history_was_loaded(session, entity):
+    """Restoring works when the history was read before the delete."""
+    spare = Currency(name="Spare", code="SPR", entity_id=entity.id)
+    session.add(spare)
+    session.commit()
+    assert spare.history == []
+
+    session.delete(spare)
+
+    assert session.restore(spare) is True
+    assert spare.history[-1].restored_at is not None
+
+
+def test_delete_restore_and_destroy_flush(session, entity):
+    """The changes reach the database at the call, not at a later flush."""
+    spare = Currency(name="Spare", code="SPR", entity_id=entity.id)
+    session.add(spare)
+    session.commit()
+
+    session.delete(spare)
+    assert not session.dirty and not session.new
+    session.restore(spare)
+    assert not session.dirty and not session.new
+    session.destroy(spare)
+    assert not session.dirty and not session.new
+
+
+def test_compound_posting_flushes(session, entity, currency):
+    """Posting a compound Transaction leaves no Ledger pending."""
+    main, second, third = (
+        Account(
+            name=name,
+            account_type=account_type,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        for name, account_type in (
+            ("Main", Account.AccountType.INVENTORY),
+            ("Second", Account.AccountType.CONTRA_ASSET),
+            ("Third", Account.AccountType.CONTROL),
+        )
+    )
+    session.add_all([main, second, third])
+    session.flush()
+    transaction = JournalEntry(
+        narration="Compound flush test",
+        transaction_date=datetime.now(),
+        account_id=main.id,
+        entity_id=entity.id,
+        credited=False,
+        main_account_amount=50,
+        compound=True,
+    )
+    session.add(transaction)
+    session.flush()
+    lines = [
+        LineItem(
+            narration="Line one",
+            account_id=second.id,
+            amount=100,
+            credited=True,
+            entity_id=entity.id,
+        ),
+        LineItem(
+            narration="Line two",
+            account_id=third.id,
+            amount=50,
+            entity_id=entity.id,
+        ),
+    ]
+    session.add_all(lines)
+    session.flush()
+    transaction.line_items.update(lines)
+    session.flush()
+
+    transaction.post(session)
+
+    assert not [model for model in session.new if isinstance(model, Ledger)]

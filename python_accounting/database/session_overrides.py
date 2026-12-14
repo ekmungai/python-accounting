@@ -67,12 +67,14 @@ class SessionOverridesMixin:
             raise SessionEntityError
         instance.deleted_at = instance.updated_at = datetime.now()
 
-        self.add(
-            Recycled(
-                recycled_id=instance.id,
-                entity_id=self.entity.id,
-            )
+        # Appended through the relationship, so instance.history is current for a
+        # restore in the same transaction (it is no longer expired by a commit).
+        # The id is set too: adding the record to the session can autoflush it before the
+        # relationship would.
+        instance.history.append(
+            Recycled(recycled_id=instance.id, entity_id=self.entity.id)
         )
+        self.flush()
         return True
 
     def restore(self, instance) -> bool:
@@ -95,6 +97,7 @@ class SessionOverridesMixin:
         recycled = instance.history[-1]
         instance.deleted_at = None
         instance.updated_at = recycled.restored_at = datetime.now()
+        self.flush()
         return True
 
     def destroy(self, instance) -> bool:
@@ -112,7 +115,7 @@ class SessionOverridesMixin:
         """
 
         instance.destroyed_at = instance.updated_at = datetime.now()
-
+        self.flush()
         return True
 
     def erase(self, instance) -> bool:
