@@ -33,6 +33,11 @@ from python_accounting.exceptions import (
 )
 
 
+def _as_decimal(amount) -> Decimal:
+    """Returns an amount as a Decimal, as SQLite may return a float."""
+    return amount if isinstance(amount, Decimal) else Decimal(str(amount))
+
+
 class Assignment(IsolatingMixin, Base):
     """Represents an assigment of a clearable type to an assignable Transaction."""
 
@@ -96,7 +101,7 @@ class Assignment(IsolatingMixin, Base):
         )
         return session.get(getattr(module, self.assigned_type), self.assigned_id)
 
-    def validate(self, session) -> None:  # pylint: disable=too-many-branches
+    def validate(self, session) -> None:  # pylint: disable=too-many-branches,too-many-statements
         # pylint: disable=line-too-long
         """
         Validates the Assignment properties.
@@ -148,12 +153,59 @@ class Assignment(IsolatingMixin, Base):
         if not transaction.is_posted or not assigned.is_posted:
             raise UnpostedAssignmentError
 
-        if transaction.balance(session) < self.amount:
+        pending = {
+            row.id: row
+            for row in session.dirty
+            if isinstance(row, Assignment) and row.id is not None
+        }
+        if self.id is not None:
+            pending[self.id] = self
+        excluded = list(pending)
+
+        transaction_assignments = session.query(  # pylint: disable=not-callable
+            func.sum(Assignment.amount)
+        ).filter(Assignment.transaction_id == transaction.id)
+        cleared_assignments = session.query(  # pylint: disable=not-callable
+            func.sum(Assignment.amount)
+        ).filter(Assignment.assigned_id == assigned.id)
+        if excluded:
+            transaction_assignments = transaction_assignments.filter(
+                Assignment.id.notin_(excluded)
+            )
+            cleared_assignments = cleared_assignments.filter(
+                Assignment.id.notin_(excluded)
+            )
+
+        pending_transaction = sum(
+            (
+                _as_decimal(row.amount)
+                for row in pending.values()
+                if row.transaction_id == transaction.id
+            ),
+            Decimal(0),
+        )
+        pending_cleared = sum(
+            (
+                _as_decimal(row.amount)
+                for row in pending.values()
+                if row.assigned_id == assigned.id
+            ),
+            Decimal(0),
+        )
+        if self.id is None:
+            pending_transaction += _as_decimal(self.amount)
+            pending_cleared += _as_decimal(self.amount)
+
+        if _as_decimal(
+            transaction_assignments.scalar() or 0
+        ) + pending_transaction > _as_decimal(transaction.amount):
             raise InsufficientBalanceError(
                 transaction.__class__.__name__, self.amount, assigned.__class__.__name__
             )
 
-        if assigned.cleared(session) + self.amount > assigned.amount:
+        if _as_decimal(
+            cleared_assignments.scalar() or 0
+        ) + pending_cleared > _as_decimal(assigned.amount):
             raise OverclearanceError(assigned.__class__.__name__)
 
         if transaction.compound or assigned.compound:
