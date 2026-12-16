@@ -179,6 +179,14 @@ def repair(session, findings: Findings) -> int:
     """
     Repairs the findings, leaving those that are blocked, in one database transaction.
 
+    This function flushes but does not commit; the caller owns the
+    transaction and must commit when its unit of work is complete. On
+    error it rolls back the whole session, including the caller's other
+    pending work, and re-raises, so a partial repair is never committed.
+    (A savepoint would keep the caller's work, but with SQLite's default
+    driver settings a savepoint opened before any write commits on
+    release.)
+
     Args:
         session (Session): The accounting session of the Entity.
         findings (Findings): The findings to repair.
@@ -189,38 +197,43 @@ def repair(session, findings: Findings) -> int:
     balances = [f for f in findings.balances if f.blocked is None]
     periods = [f for f in findings.periods if f.blocked is None]
 
+    session.flush()
     try:
-        connection = session.connection()
-
-        for finding in balances:
-            _attach(
-                connection,
-                finding.balance,
-                finding.period.calendar_year,
-                {"reporting_period_id": finding.target.id},
-            )
-
-        for finding in periods:
-            if finding.previous:
-                _replace(session, connection, finding.period, finding.previous)
-                continue
-
-            year = finding.period.calendar_year
-            connection.execute(
-                update(ReportingPeriod.__table__)
-                .where(ReportingPeriod.__table__.c.id == finding.period.id)
-                .values(calendar_year=year - 1)
-            )
-            for balance in session.scalars(
-                select(Balance)
-                .where(Balance.reporting_period_id == finding.period.id)
-                .execution_options(include_deleted=True)
-            ).all():
-                _attach(connection, balance, year, {})
-
-        session.commit()
+        _repair(session, balances, periods)
     except Exception:
         session.rollback()
         raise
+    # The repair writes through Core, which the loaded objects don't see.
+    session.expire_all()
 
     return len(balances) + len(periods)
+
+
+def _repair(session, balances: list, periods: list) -> None:
+    connection = session.connection()
+
+    for finding in balances:
+        _attach(
+            connection,
+            finding.balance,
+            finding.period.calendar_year,
+            {"reporting_period_id": finding.target.id},
+        )
+
+    for finding in periods:
+        if finding.previous:
+            _replace(session, connection, finding.period, finding.previous)
+            continue
+
+        year = finding.period.calendar_year
+        connection.execute(
+            update(ReportingPeriod.__table__)
+            .where(ReportingPeriod.__table__.c.id == finding.period.id)
+            .values(calendar_year=year - 1)
+        )
+        for balance in session.scalars(
+            select(Balance)
+            .where(Balance.reporting_period_id == finding.period.id)
+            .execution_options(include_deleted=True)
+        ).all():
+            _attach(connection, balance, year, {})

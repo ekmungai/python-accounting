@@ -49,6 +49,8 @@ def test_ledger_entity(session, entity, currency):
     session.flush()
 
     Ledger.post(session, transaction)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     ledger = transaction.ledgers[0]
     assert ledger.entity.name == "Test Entity"

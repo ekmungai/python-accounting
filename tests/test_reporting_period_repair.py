@@ -131,6 +131,8 @@ def test_repair_relabels_the_only_period(session, entity, currency, freeze_today
     assert findings.periods[0].previous is None
     assert findings.balances == []
     assert repair(session, findings) == 1
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert list(_periods(session)) == [YEAR - 1]
     assert entity.reporting_period.status == ReportingPeriod.Status.OPEN
@@ -178,6 +180,8 @@ def test_repair_restores_a_rolled_over_entity(
     assert len(findings.balances) == 1
     assert bank.closing_balance(session) == 0  # nothing changes until repaired
     assert repair(session, findings) == 2
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert list(_periods(session)) == [YEAR - 1]
     assert running.status == ReportingPeriod.Status.OPEN
@@ -210,6 +214,8 @@ def test_period_count_is_reused_after_repair(session, entity, currency, old_roll
     session.commit()
     count = running.period_count
     repair(session, find(session))
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     freeze_today(YEAR, 8, 15)
     _account(session, entity, currency, Account.AccountType.BANK, "Bank")
@@ -240,6 +246,8 @@ def test_balance_of_a_begun_period_is_found_by_when_it_was_created(
     assert findings.balances[0].target.id == running.id
     assert bank.closing_balance(session) == 100
     assert repair(session, findings) == 1
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert balance.reporting_period_id == running.id
     assert correct.reporting_period_id == early.id
@@ -313,3 +321,29 @@ def test_repair_rolls_back_on_failure(
         repair(session, find(session))
 
     assert balance.reporting_period_id == early.id
+
+
+def test_repair_is_visible_before_commit_and_not_committed(
+    session, entity, currency, freeze_today
+):
+    """The session sees the repair at once, and a rollback undoes it"""
+
+    freeze_today(YEAR, 3, 15)
+    entity.year_start = 7
+    session.commit()
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    balance = _balance(session, entity, bank)
+    period_id = entity.reporting_period_id
+
+    assert repair(session, find(session)) == 1
+
+    assert list(_periods(session)) == [YEAR - 1]
+    assert entity.reporting_period.interval()["start"] == datetime(YEAR - 1, 7, 1)
+    assert balance.transaction_no.endswith(str(YEAR - 1))
+
+    session.rollback()
+
+    assert list(_periods(session)) == [YEAR]
+    assert entity.reporting_period_id == period_id
+    assert balance.transaction_no.endswith(str(YEAR))
+

@@ -285,6 +285,9 @@ def test_concurrent_posting_as_in_the_readme(monkeypatch, engine):
                 other = record(second, CashSale)
                 recorded.set()
                 other.post(second)
+                # Posting flushes only; the caller commits, releasing
+                # the Entity lock for the other session.
+                second.commit()
             except Exception as error:  # pylint: disable=broad-except
                 errors.append(error)
                 second.rollback()
@@ -294,10 +297,12 @@ def test_concurrent_posting_as_in_the_readme(monkeypatch, engine):
         recorded.wait(2)  # with the lock taken first, the second session waits instead
         try:
             document.post(first)
+            first.commit()
         except Exception as error:  # pylint: disable=broad-except
             errors.append(error)
             first.rollback()
         thread.join(60)
+        assert not thread.is_alive(), "the second session did not finish posting"
         assert not errors, errors
 
     with get_session(engine) as check:

@@ -64,6 +64,8 @@ session.commit()
 ```
 The session stays open for the rest of this guide. In an application, close it when you're done, for example by using `with get_session(engine) as session:` around the work.
 
+The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
+
 Next we'll setup the chart of Accounts.
 
 ```python

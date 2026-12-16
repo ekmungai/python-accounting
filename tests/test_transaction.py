@@ -160,6 +160,8 @@ def test_transaction_validation(session, entity, currency):
     transaction.line_items.add(line_item)
     session.add(transaction)
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     with pytest.raises(PostedTransactionError) as e:
         session.delete(transaction)
@@ -420,6 +422,8 @@ def test_transaction_line_items(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     with pytest.raises(PostedTransactionError) as e:
         transaction.line_items.add(line_item2)
@@ -667,6 +671,8 @@ def test_transaction_posting(session, entity, currency):
     assert transaction.amount == Decimal(82.5)
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assert transaction.amount == Decimal(82.5)
     assert (
