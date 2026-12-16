@@ -160,8 +160,15 @@ class Assignment(IsolatingMixin, Base):
         }
         if self.id is not None:
             pending[self.id] = self
-        excluded = list(pending)
+        # Assignments deleted in the same flush are still stored, but no longer count.
+        excluded = list(pending) + [
+            row.id
+            for row in session.deleted
+            if isinstance(row, Assignment) and row.id is not None
+        ]
 
+        # No assigned_type filter is needed: Balances and Transactions take their ids
+        # from the shared recyclable table, so an assigned_id names only one record.
         transaction_assignments = session.query(  # pylint: disable=not-callable
             func.sum(Assignment.amount)
         ).filter(Assignment.transaction_id == transaction.id)

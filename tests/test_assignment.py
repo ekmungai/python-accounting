@@ -924,3 +924,37 @@ def test_assignment_batch_update_within_limits(
 
     assert invoice.cleared(session) == 100
     assert receipt.balance(session) == 300
+
+
+def test_assignment_delete_and_raise_sibling(session, entity, currency, post_document):
+    """Tests that an assignment deleted in the same flush no longer counts towards the limits."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    session.delete(first)
+    second.amount = 100
+    session.commit()
+
+    assert invoice.cleared(session) == 100
+    assert receipt.balance(session) == 0
