@@ -14,7 +14,7 @@ from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import ForeignKey
 from python_accounting.mixins import IsolatingMixin
-from .base import Base
+from .base import Base, UtcDateTime
 
 
 class Recycled(IsolatingMixin, Base):
@@ -22,7 +22,7 @@ class Recycled(IsolatingMixin, Base):
 
     recycled_id: Mapped[int] = mapped_column(ForeignKey("recyclable.id"))
     """(int): The id of the model that has been recycled."""
-    restored_at: Mapped[datetime] = mapped_column(nullable=True)
+    restored_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=True)
     """(`datetime`, optional): The time the model was restored."""
 
     # relationships

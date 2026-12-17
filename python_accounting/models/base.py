@@ -11,6 +11,7 @@ Represents the Base class for accounting models.
 """
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import DateTime, MetaData
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.types import DECIMAL
 from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.compiler import compiles
@@ -47,6 +48,32 @@ def _utc_now_postgresql(element, compiler, **kwargs):  # pylint: disable=unused-
 @compiles(UtcNow, "mysql", "mariadb")
 def _utc_now_mysql(element, compiler, **kwargs):  # pylint: disable=unused-argument
     return "UTC_TIMESTAMP(6)"
+
+
+class UtcDateTime(TypeDecorator):  # pylint: disable=abstract-method,too-many-ancestors
+    """A timestamp column stored as a naive UTC wall time.
+
+    The columns are `TIMESTAMP WITHOUT TIME ZONE` (DATETIME(6) on
+    MySQL and MariaDB). A timezone-aware value is converted to UTC
+    and its timezone dropped before it is sent, because some drivers
+    send the offset along and the database then converts the value to
+    its session time zone: psycopg2 binds an aware datetime as
+    `timestamptz`, which PostgreSQL stores as the session's local wall
+    time. Naive values are sent unchanged.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name in ("mysql", "mariadb"):
+            return dialect.type_descriptor(mysql.DATETIME(fsp=6))
+        return dialect.type_descriptor(DateTime())
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
 
 def amount_type() -> DECIMAL:
@@ -100,6 +127,7 @@ class Base(DeclarativeBase):
     id (int): The primary key of the model database record.
     """
     created_at: Mapped[datetime] = mapped_column(
+        UtcDateTime,
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
         server_default=UtcNow(),
@@ -114,6 +142,7 @@ class Base(DeclarativeBase):
     read back is naive; its wall time is UTC.)
     """
     updated_at: Mapped[datetime] = mapped_column(
+        UtcDateTime,
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
         server_default=UtcNow(),

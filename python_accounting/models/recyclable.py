@@ -15,6 +15,7 @@ from typing import List
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String
 from python_accounting.models import Base
+from python_accounting.models.base import UtcDateTime
 
 
 # Depending on the order in which pylint reads the models, astroid can fail to infer
@@ -25,9 +26,9 @@ class Recyclable(Base):
     Interface for associating recycled objects with its models.
     """
 
-    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=True)
     """(`datetime`, optional): The time the model was recycled."""
-    destroyed_at: Mapped[datetime] = mapped_column(nullable=True)
+    destroyed_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=True)
     """(`datetime`, optional): The time the model was recycled permanently deleted."""
     recycled_type: Mapped[str] = mapped_column(String(255))
     """(str): The class name of the recycled model."""
