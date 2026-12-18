@@ -347,3 +347,26 @@ def test_repair_is_visible_before_commit_and_not_committed(
     assert entity.reporting_period_id == period_id
     assert balance.transaction_no.endswith(str(YEAR))
 
+
+def test_year_shift_keeps_balance_with_custom_transaction_no(
+    session, entity, currency, freeze_today
+):
+    """Shifting a premature period with no running period keeps custom Balance numbers"""
+
+    freeze_today(YEAR, 3, 15)
+    entity.year_start = 7
+    session.commit()
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    custom = _balance(session, entity, bank, transaction_no="CUSTOM-001")
+    default = _balance(session, entity, bank)
+    period_id = entity.reporting_period_id
+
+    assert repair(session, find(session)) == 1
+    session.commit()
+
+    assert list(_periods(session)) == [YEAR - 1]
+    assert custom.reporting_period_id == period_id
+    assert custom.transaction_no == "CUSTOM-001"
+    assert default.reporting_period_id == period_id
+    assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
+
