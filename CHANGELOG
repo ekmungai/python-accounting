@@ -9,6 +9,11 @@
   complete. Callers that relied on the implicit commit must now
   commit explicitly. Setting the Reporting Period already stopped
   committing in #49.
+- Timestamps are now stored as timezone-aware UTC: the stored wall
+  time of every `created_at` and `updated_at` is UTC, and an
+  explicit timestamp at construction that is naive or not UTC is
+  rejected with a `ValueError`. Existing rows hold the local times
+  they were written with; see Upgrading.
 
 ### Added
 
@@ -31,6 +36,25 @@
 
 - The Ledger hash is now assigned by an AccountingSession-scoped `after_flush` hook instead of a mapper-global `after_insert` listener, and `updated_at` is refreshed by an AccountingSession-scoped `before_flush` hook instead of a mapper-global `before_update` listener. A plain SQLAlchemy Session therefore gets no Ledger hash and no `updated_at` refresh, as the session-listener docstring promises. The `hash` column stays nullable on purpose: the hash is set in the same flush and transaction that creates the row, so no other transaction ever sees a NULL hash.
 - Foreign key constraints now have explicit names (`fk_<table>_<column>_<referred table>`), so the tables can be dropped and recreated on MySQL and PostgreSQL, where an unnamed constraint cannot be dropped.
+- `created_at` and `updated_at` are now stored as timezone-aware UTC
+  everywhere: every library timestamp is `datetime.now(timezone.utc)`,
+  an explicit timestamp at construction that is naive or not UTC is
+  rejected with a `ValueError`, and `updated_at` is refreshed in the
+  Core write paths as well as the ORM ones (the reporting-period
+  repair). Both columns now have a server default, so a Core or
+  direct SQL insert that omits them succeeds instead of failing the
+  `NOT NULL` constraint the columns have always had. The server
+  default is a UTC expression for each dialect: PostgreSQL
+  `timezone('UTC', now())`, MySQL and MariaDB `UTC_TIMESTAMP(6)`,
+  SQLite `CURRENT_TIMESTAMP` (which is already UTC). An aware value
+  in `created_at`, `updated_at`, `deleted_at`, `destroyed_at` or
+  `restored_at` is converted to UTC and sent without its timezone, so
+  the stored wall time is UTC whatever the database session's time
+  zone (psycopg2 otherwise sends it as `timestamptz`, which
+  PostgreSQL stores in the session's local time). (The columns have
+  no timezone, so a value read back is naive; its wall time is UTC.)
+  No `ON UPDATE` clause is used: the library refreshes `updated_at`
+  explicitly on every path.
 
 ### Upgrading
 
@@ -44,6 +68,46 @@
   On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
 - Post through a session from `get_session`. A plain SQLAlchemy Session no longer hashes new Ledger records, so they are stored with a NULL hash and fail `is_secure`, and it no longer refreshes `updated_at`.
 - Foreign key names apply to tables created from now on. Existing databases keep the names they were created with (on MySQL, for example, `account_ibfk_1`), so tools that compare constraint names, such as Alembic's autogenerate, may report the difference.
+- Timestamps: `created_at` and `updated_at` now have a UTC server
+  default. They are already `NOT NULL`. Existing deployments add the
+  default to the two columns on every table that carries them
+  (`recyclable`, `user`, `recycled`, `assignment`); `create_all`
+  does not alter existing tables. MySQL and MariaDB (the parentheses
+  are required for a function default):
+  ```sql
+  ALTER TABLE recyclable
+    ALTER created_at SET DEFAULT (UTC_TIMESTAMP(6)),
+    ALTER updated_at SET DEFAULT (UTC_TIMESTAMP(6));
+  ALTER TABLE user
+    ALTER created_at SET DEFAULT (UTC_TIMESTAMP(6)),
+    ALTER updated_at SET DEFAULT (UTC_TIMESTAMP(6));
+  ALTER TABLE recycled
+    ALTER created_at SET DEFAULT (UTC_TIMESTAMP(6)),
+    ALTER updated_at SET DEFAULT (UTC_TIMESTAMP(6));
+  ALTER TABLE assignment
+    ALTER created_at SET DEFAULT (UTC_TIMESTAMP(6)),
+    ALTER updated_at SET DEFAULT (UTC_TIMESTAMP(6));
+  ```
+  PostgreSQL:
+  ```sql
+  ALTER TABLE recyclable
+    ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE "user"
+    ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE recycled
+    ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ALTER TABLE assignment
+    ALTER COLUMN created_at SET DEFAULT timezone('UTC', now()),
+    ALTER COLUMN updated_at SET DEFAULT timezone('UTC', now());
+  ```
+  SQLite cannot add a column default to an existing table; without
+  it, a Core or direct SQL insert that omits the timestamps keeps
+  failing `NOT NULL` as before, while inserts through the library
+  are unaffected. Existing rows on every database keep the local
+  wall times they were written with.
 
 ## 2.1.0 - 2026-10-30
 
