@@ -182,19 +182,41 @@ def test_rehash_to_entity_fills_previous_hash_id(monkeypatch, session, documents
 
 
 def test_rehash_to_legacy_fills_previous_hash_id(monkeypatch, session, documents):
-    """Re-hashing to legacy records the previous Ledger overall, the first one NULL."""
+    """Re-hashing to legacy records each Entity's own predecessor, as posting does."""
     assert len(documents) == 4
     rehash_ledgers(session, "legacy", "entity")
     rehash_ledgers(session, "entity", "legacy")
     session.commit()
     session.expire_all()
 
-    previous_overall_id = None
-    for ledger_id, _entity_id, previous_hash_id in _links(session):
-        assert previous_hash_id == previous_overall_id
-        previous_overall_id = ledger_id
+    previous_by_entity = {}
+    for ledger_id, entity_id, previous_hash_id in _links(session):
+        assert previous_hash_id == previous_by_entity.get(entity_id)
+        previous_by_entity[entity_id] = ledger_id
     monkeypatch.setitem(config.hashing, "chain", "legacy")
     assert not verify_ledger(session)
+
+
+def test_erase_after_rehash_to_legacy(monkeypatch, session, documents):
+    """A Ledger erased after a re-hash to legacy leaves no link pointing at it.
+
+    The Entities' records alternate by id. A link to the previous record overall would
+    cross Entities, and erasing the record it pointed at would leave another Entity's
+    record linked to a missing row, which PostgreSQL and MySQL refuse.
+    """
+    rehash_ledgers(session, "legacy", "entity")
+    rehash_ledgers(session, "entity", "legacy")
+    session.commit()
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+    victim = session.get(Ledger, documents[0].ledgers[-1].id, ignore_isolation=True)
+    victim_id = victim.id
+
+    assert session.erase(victim) is True
+    session.commit()
+
+    links = _links(session)
+    assert victim_id not in {ledger_id for ledger_id, _, _ in links}
+    assert victim_id not in {previous_hash_id for _, _, previous_hash_id in links}
 
 
 def test_refusal_changes_no_previous_hash_id(session, documents):
@@ -211,3 +233,22 @@ def test_refusal_changes_no_previous_hash_id(session, documents):
         rehash_ledgers(session, "legacy", "entity")
     assert _hashes(session) == before_hashes
     assert _links(session) == before_links
+
+
+def test_erase_relinks_a_link_from_another_entity(session, documents):
+    """Erase re-points every record linked to the erased one, not only its successor."""
+    victim = session.get(Ledger, documents[0].ledgers[-1].id, ignore_isolation=True)
+    victim_id, new_predecessor_id = victim.id, victim.previous_hash_id
+    # A link from the other Entity, as an older version or a hand edit could leave.
+    other_id = documents[1].ledgers[-1].id
+    session.connection().execute(
+        update(Ledger).where(Ledger.id == other_id).values(previous_hash_id=victim_id)
+    )
+    session.commit()
+
+    assert session.erase(victim) is True
+    session.commit()
+
+    links = {ledger_id: previous_hash_id for ledger_id, _, previous_hash_id in _links(session)}
+    assert victim_id not in links.values()
+    assert links[other_id] == new_predecessor_id

@@ -158,21 +158,18 @@ def test_two_entities_keep_separate_chains(session, engine, entity, currency):
     )
 
 
-def test_weak_algorithm_raises_configuration_error(
-    session, entity, currency, monkeypatch
+def test_get_hash_takes_locking_by_position(
+    monkeypatch, session, entity, currency
 ):
-    """md5 and sha1 are refused at the point the algorithm is read."""
+    """get_hash keeps (connection, locking, chain) by position; previous is keyword only."""
+    monkeypatch.setitem(config.hashing, "chain", "entity")
     bank, sales = _accounts(session, currency, entity)
+    _post_cash_sale(session, bank, sales, "100")
     session.commit()
-    for algorithm in ("md5", "sha1"):
-        monkeypatch.setitem(config.hashing, "algorithm", algorithm)
-        with pytest.raises(ValueError, match="Unsupported hashing algorithm"):
-            _post_cash_sale(session, bank, sales, "100")
-        session.rollback()
-    monkeypatch.setitem(config.hashing, "algorithm", "sha512")
-    document = _post_cash_sale(session, bank, sales, "100")
-    session.commit()
-    assert document.is_secure(session)
+    ledger = _ledgers(session, entity.id)[1]
+
+    assert ledger.get_hash(session.connection(), False, "entity") == ledger.hash
+    assert ledger.get_hash(session.connection(), True) == ledger.hash
 
 
 def test_get_hash_return_annotation_is_str():

@@ -8,12 +8,14 @@ Unlike other similar libraries, Python Accounting focuses on the generation of F
 compatible with both IFRS and GAAP standards. 
 
 The library is designed to be fully customizable, supports multiple Entities (Companies), Account 
-Categorization, Transaction assignment, Opening Balances and Taxation. Each Entity's Ledgers form a
-per-entity hash chain: every Ledger records the id of the previous Ledger of the same Entity and hashes that
-Ledger's hash together with its own fields, so a change to any row is reported by the verification walk.
-The chain is a detection mechanism, not a write barrier: a change made directly in the database is possible,
-and it is only reported when the verification walk is run explicitly. Run `verify_ledger(session)` from
-`python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
+Categorization, Transaction assignment, Opening Balances and Taxation. Each Ledger's hash covers its own
+fields and the hash of the Ledger before it. By default (`chain = "legacy"`) that is the record whose id is
+one less; with the opt-in `chain = "entity"` under `[hashing]` it is the previous Ledger of the same Entity,
+whose id each Ledger also records. The chain is a detection mechanism, not a write barrier: a change made
+directly in the database is possible, and it is only reported when a check is run explicitly. Someone who
+knows the salt can recompute a changed row's hash, which its successor then reports, but not when the row is
+its chain's last, so set your own salt rather than the demonstration value in `config.toml`. Run
+`verify_ledger(session)` from `python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
 every read or commit. It returns one mismatch per bad Ledger, naming the Ledger id, the Entity, and the
 expected versus stored hash, and flags NULL hashes and broken predecessor links; an empty list means the
 chain verifies. `Transaction.is_secure` is the per-transaction check, and an unposted Transaction with no

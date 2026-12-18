@@ -20,7 +20,10 @@ from python_accounting.models import (
     Transaction,
 )
 from python_accounting.transactions import CashSale
-from python_accounting.utils.ledger_verification import verify_ledger
+from python_accounting.utils.ledger_verification import (
+    backfill_previous_hash_id,
+    verify_ledger,
+)
 
 
 def _accounts(session, currency, entity):
@@ -218,3 +221,22 @@ def test_clean_ledger_verifies_with_zero_mismatches(
     assert not verify_ledger(session)
     assert not verify_ledger(session, entity_id=entity.id)
     assert not verify_ledger(session, entity_id=entity.id + 999)
+
+
+def test_backfill_is_verifiable_before_commit(monkeypatch, session, entity, currency):
+    """After a backfill, a walk in the same session sees the filled links."""
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    bank, sales = _accounts(session, currency, entity)
+    for amount in ("100", "200"):
+        _post_cash_sale(session, bank, sales, amount)
+    session.commit()
+    # Simulate rows written before the link was recorded.
+    session.connection().execute(update(Ledger).values(previous_hash_id=None))
+    session.commit()
+    ledgers = _ledgers(session, entity.id)  # held, as a caller holding them would
+    assert len(verify_ledger(session)) == 3
+
+    assert backfill_previous_hash_id(session) == 3
+
+    assert not verify_ledger(session)
+    assert ledgers[1].previous_hash_id == ledgers[0].id

@@ -191,7 +191,7 @@ class EventListenersMixin:
                 update(Ledger)
                 .where(Ledger.id == ledger.id)
                 .values(
-                    hash=ledger.get_hash(connection, previous),
+                    hash=ledger.get_hash(connection, previous=previous),
                     previous_hash_id=previous.id if previous else None,
                 )
             )

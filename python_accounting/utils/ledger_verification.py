@@ -112,7 +112,7 @@ def verify_ledger(session, entity_id=None) -> list[LedgerMismatch]:
     for ledger in ledgers:
         previous = previous_by_entity.get(ledger.entity_id)
         expected_previous_id = previous.id if previous else None
-        expected = ledger.get_hash(connection, previous)
+        expected = ledger.get_hash(connection, previous=previous)
         if ledger.hash is None:
             reason = "NULL hash"
         elif check_link and ledger.previous_hash_id != expected_previous_id:
@@ -179,6 +179,9 @@ def backfill_previous_hash_id(session, entity_id=None) -> int:
                 .where(Ledger.id == ledger.id)
                 .values(previous_hash_id=expected_previous_id)
             )
+            # Written through Core: expire the loaded value, so the
+            # session reads the new link before the commit.
+            session.expire(ledger, ["previous_hash_id"])
             filled += 1
         previous_by_entity[ledger.entity_id] = ledger
 

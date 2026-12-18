@@ -151,14 +151,16 @@ class SessionOverridesMixin:
                     .execution_options(ignore_isolation=True, include_deleted=True)
                 ).all()
             )
-            # Point the immediate successor at the new predecessor
-            # before deleting, so the foreign key stays valid.
-            if successors:
-                connection.execute(
-                    update(Ledger)
-                    .where(Ledger.id == successors[0].id)
-                    .values(previous_hash_id=new_predecessor_id)
-                )
+            # Point every Ledger linked to this one at its
+            # predecessor before deleting, so the foreign key stays
+            # valid. That is normally only the immediate successor,
+            # but a link written by hand or by an older version may
+            # come from any row.
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.previous_hash_id == instance.id)
+                .values(previous_hash_id=new_predecessor_id)
+            )
             super().delete(instance)
             self.flush()
             # Rehash every successor in id order against its new
@@ -167,6 +169,12 @@ class SessionOverridesMixin:
             # are no successors there is nothing to rehash.
             if successors:
                 Ledger.rehash_from(connection, instance.entity_id, successors[0].id)
+            # The tail was rewritten through Core: expire what the
+            # session holds, so a check before the commit reads the
+            # new hashes and links rather than the old ones.
+            for ledger in self.identity_map.values():
+                if isinstance(ledger, Ledger) and ledger is not instance:
+                    self.expire(ledger, ["hash", "previous_hash_id"])
             return True
         super().delete(instance)
         return True

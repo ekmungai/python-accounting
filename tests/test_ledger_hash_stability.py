@@ -14,6 +14,7 @@ from decimal import Decimal
 
 from sqlalchemy import select, update
 
+from python_accounting.config import config
 from python_accounting.models import (
     Account,
     Ledger,
@@ -263,3 +264,25 @@ def test_erase_does_not_change_successor_updated_at(
     session.expire_all()
     assert session.get(Ledger, successor.id).updated_at == FROZEN
     assert not verify_ledger(session)
+
+
+def test_erase_is_verifiable_before_commit(monkeypatch, session, entity, currency):
+    """After an erase, a check in the same session sees the rehashed tail.
+
+    The tail is rewritten through Core, so the Ledgers the session already holds
+    must not keep their old hashes and links until the commit.
+    """
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    bank, sales = _accounts(session, currency, entity)
+    documents = [
+        _post_cash_sale(session, bank, sales, amount) for amount in ("100", "200", "300")
+    ]
+    session.commit()
+    ledgers = _ledgers(session, entity.id)  # held, as a caller holding them would
+
+    assert session.erase(ledgers[1]) is True
+
+    assert not verify_ledger(session)
+    for document in documents[1:]:
+        assert document.is_secure(session)
+    assert ledgers[2].previous_hash_id == ledgers[0].id

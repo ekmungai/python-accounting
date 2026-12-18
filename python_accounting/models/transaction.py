@@ -249,15 +249,10 @@ class Transaction(IsolatingMixin, Recyclable):
         An unposted Transaction has no Ledgers and reports False:
         there is nothing to verify, so it cannot be called secure.
 
-        The Ledgers are queried from the database rather than read
-        from the ``ledgers`` relationship: that collection is cached
-        once loaded, and a Transaction posted in this session can
-        hold a stale empty collection, which the old ``all()`` over
-        the relationship reported as secure. The query ignores the
-        session's Entity isolation, so a Transaction of another
-        Entity is verified rather than reported insecure because its
-        Ledgers were filtered out; the soft-delete filter still
-        applies, as it does to the relationship.
+        The Ledgers are queried from the database with the session's
+        Entity isolation ignored, so a Transaction fetched for
+        another Entity is checked on its own Ledgers; the soft-delete
+        filter still applies, as it does to the relationship.
 
         This is a per-Transaction check: it only sees the Ledgers
         still attached to this Transaction. A Ledger whose

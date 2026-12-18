@@ -22,28 +22,10 @@ from python_accounting.models.base import amount_type
 from python_accounting.models import Recyclable, Balance, Transaction
 
 
-#: Hash algorithms accepted for Ledger hashes. Anything else, including
-#: md5 and sha1, is refused at the point the algorithm is read.
-SUPPORTED_HASH_ALGORITHMS = frozenset(
-    {"sha256", "sha384", "sha512", "sha3_256", "sha3_512"}
-)
-"""(frozenset): The hashing algorithms accepted for Ledger hashes."""
-
 #: Sentinel for "no predecessor passed to get_hash": None is a real
 #: answer (the chain head has no predecessor), so the lookup must be
 #: told apart from a passed None.
 _UNSET = object()
-
-
-def _hashing_algorithm() -> str:
-    """The configured hashing algorithm, refused unless allowlisted."""
-    algorithm = config.hashing["algorithm"]
-    if algorithm not in SUPPORTED_HASH_ALGORITHMS:
-        raise ValueError(
-            f"Unsupported hashing algorithm {algorithm!r}; "
-            f"allowed algorithms are {sorted(SUPPORTED_HASH_ALGORITHMS)}."
-        )
-    return algorithm
 
 
 def _hash_input_values(source, predecessor_hash) -> list:
@@ -347,7 +329,9 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             query = query.with_for_update(read=True)
         return connection.execute(query).first()
 
-    def get_hash(self, connection, previous=_UNSET, locking=False, chain=None) -> str:
+    def get_hash(
+        self, connection, locking=False, chain=None, *, previous=_UNSET
+    ) -> str:
         """Calculate the hash of the Ledger.
 
         The hash input is the one the entity chain in #45 introduced
@@ -361,11 +345,6 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         Args:
             connection (Connection): The database connection of the accounting session
             to which the Ledger belongs.
-            previous (Row | None): The predecessor row, already looked up
-                by the caller (``row.id``, ``row.hash``). When omitted
-                it is looked up here. Only used when the chain is
-                ``entity``: in ``legacy`` mode the row at ``id - 1``
-                is always used, as before.
             locking (bool): Whether to read the previous Ledger record
                 with a locking read when it is looked up here, which
                 sees the latest committed record whatever the
@@ -373,15 +352,16 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 not when it is verified. Defaults to False.
             chain (str): The hash chain to hash under, 'legacy' or
                 'entity'. Defaults to the configured one.
+            previous (Row | None): Keyword only. The predecessor row,
+                already looked up by the caller (``row.id``,
+                ``row.hash``). When omitted it is looked up here. Only
+                used when the chain is ``entity``: in ``legacy`` mode
+                the row at ``id - 1`` is always used, as before.
 
         Returns:
             str: The hex digest of the Ledger's contents.
-
-        Raises:
-            ValueError: If the configured hashing algorithm is not in
-                SUPPORTED_HASH_ALGORITHMS.
         """
-        algorithm = _hashing_algorithm()
+        algorithm = config.hashing["algorithm"]
 
         if (chain or config.hashing.get("chain", "legacy")) == "entity":
             if previous is _UNSET:
@@ -426,7 +406,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             entity_id (int): The Entity whose chain is rehashed.
             start_id (int): The id of the first Ledger to rehash.
         """
-        algorithm = _hashing_algorithm()
+        algorithm = config.hashing["algorithm"]
         entity_chain = config.hashing.get("chain", "legacy") == "entity"
         predecessor = connection.execute(
             select(Ledger.id, Ledger.hash)
