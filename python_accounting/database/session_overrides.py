@@ -12,10 +12,10 @@ accounting specific behavior. It also provides custom methods specific to accoun
 """
 
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Mapped
 
-from python_accounting.models import Recycled, Entity, Assignment
+from python_accounting.models import Recycled, Entity, Assignment, Ledger
 from python_accounting.exceptions import SessionEntityError
 
 
@@ -121,6 +121,17 @@ class SessionOverridesMixin:
     def erase(self, instance) -> bool:
         """Completely remove an instance from the database.
 
+        Erasing a Ledger re-links the chain: every later Ledger of
+        the same Entity is rehashed against its new predecessor, in
+        id order, so the chain stays verifiable. Erasing the chain
+        head leaves the next Ledger as the new head with no
+        predecessor. Erasing the last Ledger of an Entity has no
+        successors, so nothing is rehashed. Refusing the erase while
+        successors exist was considered and not chosen; the re-link
+        keeps the chain verifiable instead. The Ledger path flushes
+        but does not commit; the caller owns the transaction and
+        must commit.
+
         Args:
             instance (`DeclarativeBase`): The model instance.
 
@@ -128,5 +139,42 @@ class SessionOverridesMixin:
             True.
 
         """
+        if isinstance(instance, Ledger):
+            connection = self.connection()
+            new_predecessor_id = instance.previous_hash_id
+            successors = (
+                self.scalars(
+                    select(Ledger)
+                    .where(Ledger.entity_id == instance.entity_id)
+                    .where(Ledger.id > instance.id)
+                    .order_by(Ledger.id)
+                    .execution_options(ignore_isolation=True, include_deleted=True)
+                ).all()
+            )
+            # Point every Ledger linked to this one at its
+            # predecessor before deleting, so the foreign key stays
+            # valid. That is normally only the immediate successor,
+            # but a link written by hand or by an older version may
+            # come from any row.
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.previous_hash_id == instance.id)
+                .values(previous_hash_id=new_predecessor_id)
+            )
+            super().delete(instance)
+            self.flush()
+            # Rehash every successor in id order against its new
+            # predecessor (each one's hash takes its predecessor's
+            # hash as input, so the whole tail changes). When there
+            # are no successors there is nothing to rehash.
+            if successors:
+                Ledger.rehash_from(connection, instance.entity_id, successors[0].id)
+            # The tail was rewritten through Core: expire what the
+            # session holds, so a check before the commit reads the
+            # new hashes and links rather than the old ones.
+            for ledger in self.identity_map.values():
+                if isinstance(ledger, Ledger) and ledger is not instance:
+                    self.expire(ledger, ["hash", "previous_hash_id"])
+            return True
         super().delete(instance)
         return True

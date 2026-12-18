@@ -19,7 +19,10 @@
 
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
 - `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 13, so amounts below one billion, as before, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
-- `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53).
+- `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53). It also records each record's predecessor in `previous_hash_id`, under either chain the previous Ledger of the same Entity, as posting stores it, and NULL for an Entity's first.
+- Each Ledger now records the id of the previous Ledger of the same Entity in a new `previous_hash_id` column, so the chain link is stored rather than re-derived on every read.
+- `python_accounting.utils.ledger_verification.verify_ledger(session)`, a library-level verification walk over each Entity's Ledger hash chain. It returns one `LedgerMismatch` per bad Ledger — the Ledger id, the Entity, and the expected versus stored hash — and flags NULL hashes and broken predecessor links. An empty list means the chain verifies. Run it explicitly after a restore, before a close, or on a schedule; it is not run on every read or commit.
+- `python_accounting.utils.ledger_verification.backfill_previous_hash_id(session)`, which fills the stored predecessor link for rows written before the link was recorded. It changes no hash; see Upgrading.
 
 ### Fixes
 
@@ -31,6 +34,9 @@
 - Core data changes (UPDATE, DELETE) issued through an AccountingSession no longer crash in the entity filter listener, which read `column_descriptions` without checking the statement kind. Bulk UPDATE and DELETE of a model, such as `update(Account)`, are confined to the session's Entity, as queries are; they do not apply the soft-delete filter, so they also change that Entity's soft-deleted records. Statements on a table, such as `update(Account.__table__)`, are not filtered, as with queries. A bulk DELETE of a recyclable model, such as `delete(Account)`, removes the model's row but leaves its `recyclable` row.
 - The test fixture no longer reads `DATABASE_URL`, which many applications set for their own database, and refuses to drop tables in a database whose name contains neither `test` nor `scratch`. Use `PYTHON_ACCOUNTING_TEST_DATABASE_URL` to run the suite against a live MySQL or PostgreSQL test database.
 - `Transaction.contribution()` now subtracts the credit side. The expression parsed as `debit or (0 - credit) or 0`, so whenever the debit sum was nonzero it was returned on its own and the credit sum was never subtracted.
+- `Transaction.is_secure` returns False for an unposted Transaction
+  with no Ledgers. `all()` of an empty list previously reported it
+  secure, although there was nothing to verify.
 
 ### Changed
 
@@ -55,6 +61,19 @@
   no timezone, so a value read back is naive; its wall time is UTC.)
   No `ON UPDATE` clause is used: the library refreshes `updated_at`
   explicitly on every path.
+- `Ledger.get_hash` has its return annotation corrected to `str`,
+  and takes an already looked-up predecessor row as the keyword-only
+  `previous`.
+- Erasing a Ledger re-links its successors: every later Ledger of
+  the same Entity is rehashed against its new predecessor, in id
+  order, so the chain stays verifiable. Erasing the chain head
+  leaves the next Ledger as the new head with no predecessor, and
+  erasing the last Ledger of an Entity rehashes nothing. Every
+  record linked to the erased one is re-linked before the delete,
+  and the Ledgers loaded in the session are expired, so a check
+  before the commit reads the new hashes. A posted
+  Ledger keeps its hash: an edit through the library is not
+  re-signed, so it fails verification instead.
 
 ### Upgrading
 
@@ -108,6 +127,18 @@
   failing `NOT NULL` as before, while inserts through the library
   are unaffected. Existing rows on every database keep the local
   wall times they were written with.
+- Ledger hashes: the hash input is unchanged from the entity chain
+  in #45, so every stored hash keeps verifying with no migration
+  and no rehash. For existing deployments the new column must be
+  added first (`create_all` does not alter existing tables):
+  ```sql
+  ALTER TABLE ledger ADD COLUMN previous_hash_id INTEGER REFERENCES ledger(id);
+  ```
+  Rows written before the link was recorded have a NULL
+  `previous_hash_id`; the verification walk flags those as broken
+  links when the chain is `entity`, so fill them once with
+  `backfill_previous_hash_id(session)` and commit. It changes no
+  hash.
 
 ## 2.1.0 - 2026-10-30
 

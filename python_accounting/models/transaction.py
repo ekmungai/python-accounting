@@ -244,8 +244,35 @@ class Transaction(IsolatingMixin, Recyclable):
         return f"{period_prefix}{last + getattr(self, 'session_index', 1):04}"
 
     def is_secure(self, session) -> bool:
-        """Verify that the Transaction's Ledgers have not been tampered with."""
-        return all(l.hash == l.get_hash(session.connection()) for l in self.ledgers)
+        """Verify that the Transaction's Ledgers have not been tampered with.
+
+        An unposted Transaction has no Ledgers and reports False:
+        there is nothing to verify, so it cannot be called secure.
+
+        The Ledgers are queried from the database with the session's
+        Entity isolation ignored, so a Transaction fetched for
+        another Entity is checked on its own Ledgers; the soft-delete
+        filter still applies, as it does to the relationship.
+
+        This is a per-Transaction check: it only sees the Ledgers
+        still attached to this Transaction. A Ledger whose
+        ``transaction_id`` was changed drops out of this check, so
+        a whole-Entity check is ``verify_ledger`` in
+        ``python_accounting.utils.ledger_verification``.
+        """
+        # Local import: Ledger is defined after Transaction in
+        # models/__init__.py, so a module-level import is circular.
+        from python_accounting.models import Ledger  # pylint: disable=import-outside-toplevel
+
+        ledgers = session.scalars(
+            select(Ledger)
+            .where(Ledger.transaction_id == self.id)
+            .execution_options(ignore_isolation=True)
+        ).all()
+        return bool(ledgers) and all(
+            ledger.hash == ledger.get_hash(session.connection())
+            for ledger in ledgers
+        )
 
     def post(self, session) -> None:
         """

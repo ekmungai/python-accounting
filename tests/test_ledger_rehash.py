@@ -12,6 +12,7 @@ from python_accounting.exceptions import UnverifiedLedgersError
 from python_accounting.models import Account, Currency, Entity, Ledger
 from python_accounting.transactions import JournalEntry
 from python_accounting.utils.ledger_rehash import rehash_ledgers
+from python_accounting.utils.ledger_verification import verify_ledger
 
 
 def _accounts(session, entity, currency):
@@ -149,3 +150,105 @@ def test_readme_steps_keep_the_salt_and_algorithm(own_hashing, session, document
     assert config.hashing["salt"] == "our own salt"
     assert config.hashing["algorithm"] == "sha512"
     assert _all_secure(session, documents)
+
+
+def _links(session) -> list:
+    """(id, entity_id, previous_hash_id) for every Ledger, in id order."""
+    return session.execute(
+        select(Ledger.id, Ledger.entity_id, Ledger.previous_hash_id)
+        .order_by(Ledger.id)
+        .execution_options(ignore_isolation=True)
+    ).all()
+
+
+def test_rehash_to_entity_fills_previous_hash_id(monkeypatch, session, documents):
+    """Re-hashing to entity records each Entity's own predecessor, first records NULL."""
+    assert len(documents) == 4
+    # Simulate rows written before the link was recorded.
+    session.connection().execute(update(Ledger).values(previous_hash_id=None))
+    session.commit()
+    session.expire_all()
+
+    rehash_ledgers(session, "legacy", "entity")
+    session.commit()
+    session.expire_all()
+
+    previous_by_entity = {}
+    for ledger_id, entity_id, previous_hash_id in _links(session):
+        assert previous_hash_id == previous_by_entity.get(entity_id)
+        previous_by_entity[entity_id] = ledger_id
+    monkeypatch.setitem(config.hashing, "chain", "entity")
+    assert not verify_ledger(session)
+
+
+def test_rehash_to_legacy_fills_previous_hash_id(monkeypatch, session, documents):
+    """Re-hashing to legacy records each Entity's own predecessor, as posting does."""
+    assert len(documents) == 4
+    rehash_ledgers(session, "legacy", "entity")
+    rehash_ledgers(session, "entity", "legacy")
+    session.commit()
+    session.expire_all()
+
+    previous_by_entity = {}
+    for ledger_id, entity_id, previous_hash_id in _links(session):
+        assert previous_hash_id == previous_by_entity.get(entity_id)
+        previous_by_entity[entity_id] = ledger_id
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+    assert not verify_ledger(session)
+
+
+def test_erase_after_rehash_to_legacy(monkeypatch, session, documents):
+    """A Ledger erased after a re-hash to legacy leaves no link pointing at it.
+
+    The Entities' records alternate by id. A link to the previous record overall would
+    cross Entities, and erasing the record it pointed at would leave another Entity's
+    record linked to a missing row, which PostgreSQL and MySQL refuse.
+    """
+    rehash_ledgers(session, "legacy", "entity")
+    rehash_ledgers(session, "entity", "legacy")
+    session.commit()
+    monkeypatch.setitem(config.hashing, "chain", "legacy")
+    victim = session.get(Ledger, documents[0].ledgers[-1].id, ignore_isolation=True)
+    victim_id = victim.id
+
+    assert session.erase(victim) is True
+    session.commit()
+
+    links = _links(session)
+    assert victim_id not in {ledger_id for ledger_id, _, _ in links}
+    assert victim_id not in {previous_hash_id for _, _, previous_hash_id in links}
+
+
+def test_refusal_changes_no_previous_hash_id(session, documents):
+    """A failed verification leaves hashes and predecessor links exactly as they were."""
+    ledger = documents[1].ledgers[0]
+    session.connection().execute(
+        update(Ledger).where(Ledger.id == ledger.id).values(amount=999)
+    )
+    session.commit()
+    session.expire_all()
+    before_hashes = _hashes(session)
+    before_links = _links(session)
+    with pytest.raises(UnverifiedLedgersError):
+        rehash_ledgers(session, "legacy", "entity")
+    assert _hashes(session) == before_hashes
+    assert _links(session) == before_links
+
+
+def test_erase_relinks_a_link_from_another_entity(session, documents):
+    """Erase re-points every record linked to the erased one, not only its successor."""
+    victim = session.get(Ledger, documents[0].ledgers[-1].id, ignore_isolation=True)
+    victim_id, new_predecessor_id = victim.id, victim.previous_hash_id
+    # A link from the other Entity, as an older version or a hand edit could leave.
+    other_id = documents[1].ledgers[-1].id
+    session.connection().execute(
+        update(Ledger).where(Ledger.id == other_id).values(previous_hash_id=victim_id)
+    )
+    session.commit()
+
+    assert session.erase(victim) is True
+    session.commit()
+
+    links = {ledger_id: previous_hash_id for ledger_id, _, previous_hash_id in _links(session)}
+    assert victim_id not in links.values()
+    assert links[other_id] == new_predecessor_id
