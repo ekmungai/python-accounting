@@ -1,3 +1,10 @@
+# tests/test_ledger_integer_tax.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 from decimal import Decimal
 
@@ -24,7 +31,12 @@ def inclusive_document(session, entity, currency):
             Account(name=name, account_type=kind, currency_id=currency.id, entity_id=entity.id)
             for name, kind in [
                 ("Main", main_type),
-                ("Trade", Account.AccountType.OPERATING_REVENUE if selling else Account.AccountType.OPERATING_EXPENSE),
+                (
+                    "Trade",
+                    Account.AccountType.OPERATING_REVENUE
+                    if selling
+                    else Account.AccountType.OPERATING_EXPENSE,
+                ),
                 ("Tax", Account.AccountType.CONTROL),
             ]
         ]
@@ -75,8 +87,14 @@ def test_inclusive_posting_with_unexpired_rate(session, inclusive_document, docu
         (trade.id, control.id, main_entry, Decimal("25.0000")),
         (control.id, trade.id, trade_entry, Decimal("25.0000")),
     }
-    assert sum(row.amount for row in records if row.entry_type == Balance.BalanceType.DEBIT) == Decimal("300.0000")
-    assert sum(row.amount for row in records if row.entry_type == Balance.BalanceType.CREDIT) == Decimal("300.0000")
+    assert (
+        sum(row.amount for row in records if row.entry_type == Balance.BalanceType.DEBIT)
+        == Decimal("300.0000")
+    )
+    assert (
+        sum(row.amount for row in records if row.entry_type == Balance.BalanceType.CREDIT)
+        == Decimal("300.0000")
+    )
     sign = Decimal("1") if selling else Decimal("-1")
     assert main.closing_balance(session) == sign * Decimal("275.0000")
     assert trade.closing_balance(session) == -sign * Decimal("250.0000")
@@ -87,7 +105,9 @@ def test_inclusive_posting_with_unexpired_rate(session, inclusive_document, docu
 
 @pytest.mark.parametrize("rate", [10, Decimal("10")], ids=["integer", "decimal"])
 def test_inclusive_posting_rounds_and_hashes_reloaded_amounts(session, inclusive_document, rate):
-    document, main, trade, control, tax = inclusive_document(CashSale, rate, amount="100", quantity="1")
+    document, main, trade, control, tax = inclusive_document(
+        CashSale, rate, amount="100", quantity="1"
+    )
     document.post(session)
     document_id = document.id
     session.expire_all()
@@ -97,8 +117,14 @@ def test_inclusive_posting_rounds_and_hashes_reloaded_amounts(session, inclusive
     assert sorted(row.amount for row in records) == [
         Decimal("9.0909"), Decimal("9.0909"), Decimal("100.0000"), Decimal("100.0000"),
     ]
-    assert sum(row.amount for row in records if row.entry_type == Balance.BalanceType.DEBIT) == Decimal("109.0909")
-    assert sum(row.amount for row in records if row.entry_type == Balance.BalanceType.CREDIT) == Decimal("109.0909")
+    assert (
+        sum(row.amount for row in records if row.entry_type == Balance.BalanceType.DEBIT)
+        == Decimal("109.0909")
+    )
+    assert (
+        sum(row.amount for row in records if row.entry_type == Balance.BalanceType.CREDIT)
+        == Decimal("109.0909")
+    )
     assert main.closing_balance(session) == Decimal("100.0000")
     assert trade.closing_balance(session) == Decimal("-90.9091")
     assert control.closing_balance(session) == Decimal("-9.0909")

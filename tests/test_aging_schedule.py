@@ -1,6 +1,13 @@
+# tests/test_aging_schedule.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
+from datetime import datetime
 import pytest
 from dateutil.relativedelta import relativedelta
-from datetime import datetime
 from python_accounting.models import (
     Account,
     Balance,
@@ -21,7 +28,8 @@ from python_accounting.reports import AgingSchedule
 
 
 def test_receivables_aging_schedule(session, entity, currency):
-    """Tests the allocation of receivable account balances into buckets based on the age of their outstanding transactions"""
+    """Tests the allocation of receivable account balances into buckets
+    based on the age of their outstanding transactions"""
 
     client = Account(
         name="test account one",
@@ -306,7 +314,8 @@ def test_receivables_aging_schedule(session, entity, currency):
 
 
 def test_payables_aging_schedule(session, entity, currency):
-    """Tests the allocation of payables account balances into buckets based on the age of their outstanding transactions"""
+    """Tests the allocation of payables account balances into buckets
+    based on the age of their outstanding transactions"""
 
     supplier = Account(
         name="test account one",

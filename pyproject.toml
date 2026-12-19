@@ -1,7 +1,8 @@
 [project]
 name = "python-accounting"
 version = "2.1.0"
-description = "The world's most comprehensive python Double Entry Accounting Library"
+description = "A python Double Entry Accounting Library"
+license = "MIT"
 authors = [{ name = "Edward Mungai", email = "emungai@microbooks.io" }]
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,6 +19,7 @@ packages = [{include = "python_accounting"}, {include = "config.toml"}]
 [tool.poetry.group.test.dependencies]
 pytest = "^9.1.1"
 hypothesis = "^6.0"
+pytest-cov = "^7.0.0"
 
 [tool.poetry.group.dev.dependencies]
 sphinx-autoapi = "^3.8.1"

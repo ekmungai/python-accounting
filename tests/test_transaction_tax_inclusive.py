@@ -1,10 +1,16 @@
-from datetime import datetime
+# tests/test_transaction_tax_inclusive.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from decimal import Decimal, localcontext
 
 import pytest
 from sqlalchemy import select
 
-from python_accounting.models import Account, Balance, Ledger, LineItem, Tax
+from python_accounting.models import Balance, Ledger
 from python_accounting.transactions import CashPurchase, CashSale
 
 

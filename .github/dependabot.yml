@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Keep the locked Python dependencies up to date: Dependabot opens a
+  # pull request per dependency group when a newer version is available.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"

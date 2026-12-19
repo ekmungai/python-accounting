@@ -16,7 +16,6 @@ import random
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import select
 
 from python_accounting.config import config

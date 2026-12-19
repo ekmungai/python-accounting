@@ -1,3 +1,10 @@
+# tests/test_account_period_balances.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 
 import pytest
@@ -97,7 +104,7 @@ def test_statement_without_transactions_closes_at_its_opening_balance(
     statement = bank.statement(session)
 
     assert statement["opening_balance"] == 50
-    assert statement["transactions"] == []
+    assert not statement["transactions"]
     assert statement["closing_balance"] == 50
 
 
