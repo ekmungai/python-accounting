@@ -165,6 +165,9 @@ def _attach(connection, balance: Balance, current_year: int, values: dict) -> No
     if balance.transaction_no == f"{prefix}{current_year}":
         values = {**values, "transaction_no": f"{prefix}{current_year - 1}"}
 
+    if not values:
+        return
+
     # Core rather than the ORM, as validation attaches Balances to the current period
     table = Balance.__table__
     connection.execute(
