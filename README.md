@@ -517,13 +517,13 @@ ALTER TABLE line_item ALTER COLUMN quantity TYPE DECIMAL(19, 4);
 ALTER TABLE line_item ALTER COLUMN amount TYPE DECIMAL(19, 4);
 ALTER TABLE transaction ALTER COLUMN main_account_amount TYPE DECIMAL(19, 4);
 
--- MySQL and MariaDB
-ALTER TABLE assignment MODIFY amount DECIMAL(19, 4);
-ALTER TABLE balance MODIFY amount DECIMAL(19, 4);
-ALTER TABLE ledger MODIFY amount DECIMAL(19, 4);
-ALTER TABLE line_item MODIFY quantity DECIMAL(19, 4);
-ALTER TABLE line_item MODIFY amount DECIMAL(19, 4);
-ALTER TABLE transaction MODIFY main_account_amount DECIMAL(19, 4);
+-- MySQL and MariaDB (MODIFY restates the whole column, so keep NOT NULL)
+ALTER TABLE assignment MODIFY amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE balance MODIFY amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE ledger MODIFY amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE line_item MODIFY quantity DECIMAL(19, 4) NOT NULL;
+ALTER TABLE line_item MODIFY amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE transaction MODIFY main_account_amount DECIMAL(19, 4) NOT NULL;
 ```
 
 ```python

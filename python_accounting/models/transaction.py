@@ -206,8 +206,6 @@ class Transaction(IsolatingMixin, Recyclable):
         )
 
         if not self.line_items:
-            # No line items: int 0, as today. Returning Decimal(0) here is
-            # the L3 fix (fix/decimal-zero-totals), not this branch.
             return 0
         (_, amounts), lines = self._line_tax_amounts()
         tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}

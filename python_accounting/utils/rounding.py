@@ -9,19 +9,20 @@
 Explicit money rounding.
 
 One rounding mode for all money in the library: ROUND_HALF_UP, stated once
-as MONEY_ROUNDING. Every money result is quantized to the configured scale
-(default 4, from config.toml [precision]) at the point it is computed, not
-at storage, so the Python-side summaries agree with the stored ledgers.
+as MONEY_ROUNDING. Every money result is quantized to MONEY_SCALE decimal
+places, the scale of the amount columns, at the point it is computed, not at
+storage, so the Python-side summaries agree with the stored ledgers.
 Tax computations run inside an explicit localcontext with TAX_PRECISION, so
 a result never depends on the caller's ambient Decimal context.
 """
 
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
-from python_accounting.config import config
-
 MONEY_ROUNDING = ROUND_HALF_UP
 """(str): The one rounding mode for money. No other mode is used for money."""
+
+MONEY_SCALE = 4
+"""(int): The decimal places money is quantized to, those of the amount columns."""
 
 TAX_PRECISION = 28
 """(int): Precision of the explicit Decimal context tax computations run in.
@@ -34,36 +35,38 @@ independent of whatever context the caller happens to be using.
 
 def money_quantize(value: Decimal) -> Decimal:
     """
-    Quantize a money value to the configured scale with MONEY_ROUNDING.
+    Quantize a money value to MONEY_SCALE decimal places with MONEY_ROUNDING.
 
     Args:
         value (Decimal): The money value to quantize.
 
     Returns:
-        Decimal: The value rounded to the configured scale.
+        Decimal: The value rounded to MONEY_SCALE decimal places.
     """
-    precision = getattr(config, "precision", {}) or {}
-    scale = precision.get("scale", 4)
     with localcontext() as context:
         context.prec = TAX_PRECISION
         return Decimal(value).quantize(
-            Decimal(1).scaleb(-scale), rounding=MONEY_ROUNDING
+            Decimal(1).scaleb(-MONEY_SCALE), rounding=MONEY_ROUNDING
         )
 
 
-def allocate_largest_remainder(total: Decimal, raw_amounts: list) -> list:
+def allocate_largest_remainder(
+    total: Decimal, raw_amounts: list, eligible: list = None
+) -> list:
     """
     Split a quantized total into lines by the largest-remainder rule.
 
     Each raw amount is quantized with MONEY_ROUNDING, and the rounding
     remainder (total minus the sum of the quantized lines, at most half a
-    unit in the last place per line either way) goes to the largest line,
-    so the lines sum exactly to the total. Ties go to the first largest
-    line.
+    unit in the last place per line either way) goes to the largest
+    eligible line, so the lines sum exactly to the total. Ties go to the
+    first largest line.
 
     Args:
         total (Decimal): The quantized total the lines must sum to.
         raw_amounts (list): The unrounded amounts to split.
+        eligible (list, optional): Whether each line may take the
+            remainder. Defaults to every line.
 
     Returns:
         list: The quantized amounts, one per raw amount, summing to total.
@@ -71,11 +74,14 @@ def allocate_largest_remainder(total: Decimal, raw_amounts: list) -> list:
     with localcontext() as context:
         context.prec = TAX_PRECISION
         quantized = [money_quantize(amount) for amount in raw_amounts]
-        if not quantized:
-            return []
+        if eligible is None:
+            eligible = [True] * len(quantized)
+        candidates = [i for i in range(len(quantized)) if eligible[i]]
+        if not candidates:
+            return quantized
         remainder = total - sum(quantized, Decimal(0))
         if remainder:
-            largest = max(range(len(quantized)), key=lambda i: quantized[i])
+            largest = max(candidates, key=lambda i: quantized[i])
             quantized[largest] += remainder
         return quantized
 
@@ -135,9 +141,10 @@ def line_tax_amounts(lines: list) -> tuple:
 
     Each line is (amount, quantity, rate, inclusive); lines with a rate of
     None carry no tax and get Decimal(0). The total is the quantized sum of
-    the raw per-line taxes, split back across the lines by the
+    the raw per-line taxes, split back across the taxed lines by the
     largest-remainder rule, so the per-line amounts sum exactly to the
-    total. Tax on every line is computed inside the explicit tax context,
+    total and no tax is put on a line that has none. Tax on every line is
+    computed inside the explicit tax context,
     so the result is the same whatever Decimal context the caller uses.
 
     Args:
@@ -157,4 +164,5 @@ def line_tax_amounts(lines: list) -> tuple:
             for amount, quantity, rate, inclusive in lines
         ]
         total = money_quantize(sum(raw_amounts, Decimal(0)))
-        return total, allocate_largest_remainder(total, raw_amounts)
+        taxed = [rate is not None for _, _, rate, _ in lines]
+        return total, allocate_largest_remainder(total, raw_amounts, taxed)

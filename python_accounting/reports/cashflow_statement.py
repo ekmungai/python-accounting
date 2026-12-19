@@ -10,7 +10,10 @@ Represents the movement of liquid funds of an Entity.
 
 """
 from datetime import datetime
-from python_accounting.reports.financial_statement import FinancialStatement
+from python_accounting.reports.financial_statement import (
+    FinancialStatement,
+    refuse_mixed_currencies,
+)
 from python_accounting.config import config
 from python_accounting.utils.dates import get_dates
 from python_accounting.models import Account
@@ -48,6 +51,8 @@ class CashflowStatement(FinancialStatement):
             end_date,
             True,
         )
+        self.currencies |= cash_balances["currencies"]
+        refuse_mixed_currencies(self.currencies)
 
         # Beginning cash balance
         self.balances["NET_CASH_FLOW"]["Beginning Cash Balance"] = cash_balances[
@@ -115,6 +120,7 @@ class CashflowStatement(FinancialStatement):
                     end_date,
                     full_balance,
                 )
+                self.currencies |= balances["currencies"]
                 if balances["movement"] != 0:
                     # L7: the cashflow display sign is applied here, in
                     # this report's own state. section_balances returns
@@ -123,6 +129,7 @@ class CashflowStatement(FinancialStatement):
                     # object, so the sign lived in shared state.
                     self.balances[section][label[1]] = balances["movement"] * -1
                     self.totals[section] += balances["movement"] * -1
+        refuse_mixed_currencies(self.currencies)
 
     def _print_section(self, section, factor=1) -> str:
         content = f"\n{section.value}"

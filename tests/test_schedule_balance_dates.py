@@ -1,14 +1,15 @@
 """Regression tests for schedule Balance dates (M8).
 
-Before this fix the schedule Balance query had no date filter at all and
-was restricted to the Reporting Period containing the end date, so a
-Balance dated after the end date was included with a negative age, and a
-Balance entered in an earlier period was invisible to later periods'
-schedules and opening balances.
+Before this fix the schedule took every Balance of the Reporting Period
+containing the end date, whatever its date, so a mid-year Balance dated
+after the end date was included with a negative age. Balances still
+belong to the Reporting Period they were entered in: each period's
+opening is its own Balances.
 """
 from datetime import datetime
 
 from python_accounting.models import Account, Balance, ReportingPeriod, Transaction
+from python_accounting.reports import BalanceSheet
 
 
 def _receivable_account(session, entity, currency):
@@ -55,15 +56,15 @@ def test_future_dated_balance_excluded_from_schedule(session, entity, currency):
 
 def test_mid_year_balance_only_counts_from_its_date(session, entity, currency):
     """M8: on a mid-year Balances entity, a Balance dated 1 March counts
-    in a 30 June schedule (age 121 days) but not in a 31 January schedule,
-    and not in the opening balance as at the start of the period."""
+    in a 30 June schedule (age 121 days) but not in a 31 January schedule.
+    It is still part of its period's opening balance, as before."""
     year = datetime.now().year
     entity.mid_year_balances = True
     session.commit()
     account = _receivable_account(session, entity, currency)
     _balance(session, entity, account, datetime(year, 3, 1), 75)
 
-    assert account.opening_balance(session, year) == 0
+    assert account.opening_balance(session, year) == 75
 
     january = account.statement(session, None, datetime(year, 1, 31), True)
     assert not january["transactions"]
@@ -75,9 +76,24 @@ def test_mid_year_balance_only_counts_from_its_date(session, entity, currency):
     assert june["uncleared_amount"] == 75
 
 
-def test_balance_carried_across_periods(session, entity, currency):
-    """M8: a Balance entered in an earlier period appears in a later
-    period's schedule and opening balance without being re-entered."""
+def test_mid_year_balance_stays_in_the_books(session, entity, currency):
+    """A mid-year Balance is in the account's closing balance and on the
+    balance sheet: the period's opening balance is its Balances, whatever
+    their date."""
+    year = datetime.now().year
+    entity.mid_year_balances = True
+    session.commit()
+    account = _receivable_account(session, entity, currency)
+    _balance(session, entity, account, datetime(year, 3, 1), 75)
+    session.commit()
+
+    assert account.closing_balance(session) == 75
+    assert BalanceSheet(session).balances["ASSETS"]["Receivable"] == 75
+
+
+def test_each_period_opens_with_its_own_balances(session, entity, currency):
+    """An outstanding amount entered again as the next period's opening
+    Balance is counted once, not once per period it was entered in."""
     year = datetime.now().year
     prior_period = ReportingPeriod(
         calendar_year=year - 1,
@@ -87,16 +103,12 @@ def test_balance_carried_across_periods(session, entity, currency):
     session.add(prior_period)
     session.commit()
     account = _receivable_account(session, entity, currency)
-    balance = _balance(session, entity, account, datetime(year - 2, 12, 1), 50)
-    # Simulate entry in the earlier period: the Balance keeps its date
-    # (before that period's start) and takes that period's id.
-    balance.reporting_period_id = prior_period.id
+    prior = _balance(session, entity, account, datetime(year - 2, 12, 1), 100)
+    prior.reporting_period_id = prior_period.id
     session.flush()
+    _balance(session, entity, account, datetime(year - 2, 12, 1), 100)
 
-    assert account.opening_balance(session, year - 1) == 50
-    assert account.opening_balance(session, year) == 50
-
+    assert account.opening_balance(session, year - 1) == 100
+    assert account.opening_balance(session, year) == 100
     schedule = account.statement(session, None, datetime(year, 6, 30), True)
-    assert len(schedule["transactions"]) == 1
-    assert schedule["transactions"][0].uncleared_amount == 50
-    assert schedule["uncleared_amount"] == 50
+    assert schedule["uncleared_amount"] == 100

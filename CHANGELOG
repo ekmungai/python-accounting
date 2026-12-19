@@ -28,6 +28,32 @@
   different currencies together, at statement level as well as per
   section, raising `MixedCurrencyError` naming the currencies. There
   is still no conversion.
+- Reports refuse only the amounts they add together: a report raises
+  `MixedCurrencyError` when the accounts it sums are in more than one
+  currency, counting net profit on the balance sheet. An account in
+  another currency that a report leaves out, or whose balance is
+  zero, does not block it. The aging schedule counts only the
+  accounts of the type it reports. `Account.section_balances`
+  returns the codes it summed under `currencies`.
+- Money is rounded explicitly, half up to 4 decimal places, where it
+  is computed. `Transaction.tax` and `Transaction.amount` return
+  amounts rounded to 4 places rather than up to 28 digits, and each
+  tax Ledger posts the same rounded line tax, so the summary and the
+  Ledgers agree. The rounding remainder of a Transaction's tax goes
+  to its largest taxed line.
+- `Account.section_balances` keys `categories` by Category id rather
+  than name, so two Categories with the same name stay separate; each
+  entry carries the `name`. The keys of a report's `accounts` change
+  with it. Its `movement` has the accounting sign (debits positive):
+  it used to be negated for the cashflow statement, which now applies
+  that sign itself.
+- `bulk_assign` dates each Assignment on the receipt's date, not
+  today's, and only clears invoices dated up to the receipt, by the
+  amount uncleared as at that date.
+- The balance sheet's `balances["credit"]` is the sum of its
+  sections' credit balances; net profit is no longer added into it.
+  `IncomeStatement.net_profit` takes the period's movement only
+  (`full_balance=False`), as the income statement does.
 
 ### Added
 
@@ -40,6 +66,13 @@
 
 ### Fixes
 
+- An account's schedule leaves out a Balance dated after the
+  schedule's end date, which a mid-year Balance could be, so no
+  negative age arises.
+- The cashflow statement's net cash flow adds up the section totals
+  without its own entry.
+- Report, Assignment and Balance queries filter by the session's
+  Entity explicitly as well as through the global filter.
 - Editing an existing Assignment no longer counts its stored amount twice when validating the assignable balance and clearable amount limits. Both sums exclude the row being edited (and any other Assignment updated in the same flush) by id and count the updated amounts, so increasing an Assignment or moving it to another receipt or invoice checks it against the target's own remaining amounts. An Assignment deleted in the same flush no longer counts towards either limit (#63).
 - Adding the first record of a session, or the first record in a new year, no longer commits the session. The new Reporting Period is committed or rolled back with the caller's work. A session whose Entity was rolled back chooses its Entity again from the next record added (#48, #49).
 - With `chain = "entity"`, sessions posting for the same Entity at once no longer link Ledger records to the wrong predecessor, which made `is_secure` fail on records nobody changed. Posting locks the Entity's row until the session ends; on MySQL and MariaDB, from the first record of the Entity the session inserts, so that two sessions can't deadlock. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error and must post again. `legacy` keeps the race, as its link, the record whose id is one less, can belong to any Entity (#52).
@@ -54,6 +87,8 @@
 
 ### Changed
 
+- The test suite uses `hypothesis` for property tests of the rounding;
+  it is in the `test` dependency group, which `poetry install` installs.
 - The Ledger hash is now assigned by an AccountingSession-scoped `after_flush` hook instead of a mapper-global `after_insert` listener, and `updated_at` is refreshed by an AccountingSession-scoped `before_flush` hook instead of a mapper-global `before_update` listener. A plain SQLAlchemy Session therefore gets no Ledger hash and no `updated_at` refresh, as the session-listener docstring promises. The `hash` column stays nullable on purpose: the hash is set in the same flush and transaction that creates the row, so no other transaction ever sees a NULL hash.
 - Foreign key constraints now have explicit names (`fk_<table>_<column>_<referred table>`), so the tables can be dropped and recreated on MySQL and PostgreSQL, where an unnamed constraint cannot be dropped.
 - `created_at` and `updated_at` are now stored as timezone-aware UTC

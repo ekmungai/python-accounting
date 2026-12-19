@@ -179,3 +179,17 @@ def test_line_tax_amounts_ignore_caller_context(lines):
         context.prec = TAX_PRECISION
         named = line_tax_amounts(lines)
     assert narrow == named
+
+
+def test_remainder_never_goes_to_an_untaxed_line():
+    """When every taxed line rounds to zero, the remainder still goes to a
+    taxed line: an untaxed line has no tax ledger to post it to."""
+    total, amounts = line_tax_amounts(
+        [
+            (Decimal("100"), Decimal("1"), None, False),
+            (Decimal("0.0004"), Decimal("1"), Decimal("10"), False),
+            (Decimal("0.0004"), Decimal("1"), Decimal("10"), False),
+        ]
+    )
+    assert total == Decimal("0.0001")
+    assert amounts == [Decimal("0"), Decimal("0.0001"), Decimal("0")]

@@ -2,9 +2,10 @@
 
 Before this fix the reports added together accounts in different
 currencies as if they were one currency. Now section_balances refuses
-when the accounts it sums mix currencies, and every report refuses a
-multi-currency entity up front, naming the currencies. No conversion is
-built here: conversion is propose-only (plan 12.2).
+when the accounts it sums mix currencies, and every report refuses when
+the accounts it adds together do, naming the currencies. An account in
+another currency that a report leaves out, or whose balance is zero,
+does not block it. There is no conversion (#66).
 """
 from datetime import datetime
 
@@ -19,7 +20,12 @@ from python_accounting.reports import (
     IncomeStatement,
     TrialBalance,
 )
-from python_accounting.transactions import CashSale, SupplierBill
+from python_accounting.transactions import (
+    CashSale,
+    ClientInvoice,
+    JournalEntry,
+    SupplierBill,
+)
 
 
 def _mixed_currency_entity(session, entity, currency, post_document):
@@ -143,34 +149,100 @@ def test_balance_sheet_refuses_across_sections(
     assert "EUR" in str(excinfo.value)
 
 
+def _receivables(session, entity, currency, post_document, amounts):
+    """One receivable account per (currency, amount) with an invoice outstanding."""
+    revenue = Account(
+        name="Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add(revenue)
+    session.flush()
+    for number, (account_currency, amount) in enumerate(amounts):
+        client = Account(
+            name=f"Client {number}",
+            account_type=Account.AccountType.RECEIVABLE,
+            currency_id=account_currency.id,
+            entity_id=entity.id,
+        )
+        session.add(client)
+        session.flush()
+        post_document(ClientInvoice, client, revenue, datetime.now(), amount)
+
+
 def test_aging_schedule_refuses_mixed_currencies(
     session, entity, currency, post_document
 ):
-    """M10: the aging schedule adds outstanding amounts across accounts,
-    so it refuses a multi-currency entity as the statements do."""
-    _mixed_currency_entity(session, entity, currency, post_document)
+    """M10: the aging schedule adds up the outstanding amounts of the
+    accounts it reports, so it refuses when they are in two currencies."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    _receivables(session, entity, currency, post_document, [(currency, "100"), (eur, "50")])
     with pytest.raises(MixedCurrencyError) as excinfo:
-        AgingSchedule(session, Account.AccountType.PAYABLE)
+        AgingSchedule(session, Account.AccountType.RECEIVABLE)
     assert "USD" in str(excinfo.value)
     assert "EUR" in str(excinfo.value)
+
+
+def test_aging_schedule_ignores_other_account_types(
+    session, entity, currency, post_document
+):
+    """A EUR bank account does not block a schedule of USD receivables."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    eur_bank = Account(
+        name="EUR Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([eur_bank, eur_revenue])
+    session.flush()
+    post_document(CashSale, eur_bank, eur_revenue, datetime.now(), "70")
+    _receivables(session, entity, currency, post_document, [(currency, "100")])
+
+    schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
+    assert sum(schedule.balances.values()) == 100
 
 
 @pytest.mark.parametrize(
     "report",
     [TrialBalance, BalanceSheet, IncomeStatement, CashflowStatement],
 )
-def test_single_currency_entity_reports_as_before(
+def test_unused_foreign_account_does_not_block_reports(
     session, entity, currency, post_document, report
 ):
-    """M10: a single-currency entity reports exactly as today."""
+    """An account in another currency with no balance is not added to
+    anything, so it does not block any report."""
+    entity.multi_currency = True
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    session.add(
+        Account(
+            name="EUR Bank",
+            account_type=Account.AccountType.BANK,
+            currency_id=eur.id,
+            entity_id=entity.id,
+        )
+    )
     bank = Account(
-        name="Bank",
+        name="USD Bank",
         account_type=Account.AccountType.BANK,
         currency_id=currency.id,
         entity_id=entity.id,
     )
     revenue = Account(
-        name="Sales",
+        name="USD Sales",
         account_type=Account.AccountType.OPERATING_REVENUE,
         currency_id=currency.id,
         entity_id=entity.id,
@@ -178,9 +250,57 @@ def test_single_currency_entity_reports_as_before(
     session.add_all([bank, revenue])
     session.flush()
     post_document(CashSale, bank, revenue, datetime.now(), "100")
-    statement = report(session)
-    assert statement is not None
-    if report is TrialBalance:
-        assert statement.result_amounts["DEBIT"] == statement.result_amounts[
-            "CREDIT"
-        ]
+
+    assert report(session).currencies == {"USD"}
+
+
+def test_balance_sheet_refuses_net_profit_in_another_currency(
+    session, entity, currency, post_document
+):
+    """Net profit is added into equity, so a profit earned in EUR is refused
+    on a balance sheet whose accounts are all in USD.
+
+    The EUR takings are moved out of the EUR bank into a USD account in a
+    EUR entry, which the USD account does not count, so every balance
+    sheet section is USD on its own and only net profit is in EUR.
+    """
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    usd_bank = Account(
+        name="USD Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    usd_equity = Account(
+        name="USD Capital",
+        account_type=Account.AccountType.EQUITY,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_bank = Account(
+        name="EUR Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([usd_bank, usd_equity, eur_bank, eur_revenue])
+    session.flush()
+    post_document(JournalEntry, usd_equity, usd_bank, datetime.now(), "300")
+    post_document(CashSale, eur_bank, eur_revenue, datetime.now(), "100")
+    post_document(JournalEntry, eur_bank, usd_bank, datetime.now(), "100")
+
+    assert Account.section_balances(session, [Account.AccountType.BANK])[
+        "currencies"
+    ] == {"USD"}
+    with pytest.raises(MixedCurrencyError) as excinfo:
+        BalanceSheet(session)
+    assert "USD" in str(excinfo.value)
+    assert "EUR" in str(excinfo.value)

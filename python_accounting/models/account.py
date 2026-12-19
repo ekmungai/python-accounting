@@ -184,10 +184,11 @@ class Account(IsolatingMixin, Recyclable):
                 - movement (Decimal): The movememt of the balances of Accounts in the section.
                 - closing (Decimal): The sum of closing balances of Accounts in the section.
                 - categories (dict): The Accounts belonging to the section separated by Category.
+                - currencies (set): The codes of the currencies of the Accounts summed.
         """
         balances = {"opening": 0, "movement": 0, "closing": 0, "categories": {}}
         start_date, end_date, period_start, _ = get_dates(session, start_date, end_date)
-        currencies = set()
+        currencies = balances["currencies"] = set()
 
         for account in session.scalars(
             select(Account)
@@ -237,8 +238,8 @@ class Account(IsolatingMixin, Recyclable):
                 balances["opening"] += account.opening
                 balances["movement"] += account.movement
                 balances["closing"] += account.closing
-        # M10: refuse to sum accounts in different currencies. No
-        # conversion is attempted; conversion is propose-only (plan 12.2).
+        # M10: refuse to sum accounts in different currencies. There is no
+        # conversion (#66).
         if len(currencies) > 1:
             raise MixedCurrencyError(currencies)
         return balances
@@ -259,25 +260,19 @@ class Account(IsolatingMixin, Recyclable):
             Balance,
         )
 
-        # M8: the opening balance is every outstanding Balance dated on or
-        # before the start of the period, whatever Reporting Period the
-        # Balance was entered in. The old period-id restriction made a
-        # Balance entered in an earlier period invisible to later periods,
-        # so an outstanding amount survived across years only if it was
-        # re-entered in each period.
-        if year:
-            period = ReportingPeriod.get_period(
+        period_id = (
+            ReportingPeriod.get_period(
                 session, datetime(year, session.entity.year_start, 1, 0, 0, 0)
-            )
-        else:
-            period = session.entity.reporting_period
-        period_start = period.interval()["start"]
+            ).id
+            if year
+            else session.entity.reporting_period_id
+        )
         query = (
             session.query(
                 func.sum(Balance.amount).label("amount")  # pylint: disable=not-callable
             )
             .filter(Balance.currency_id == self.currency_id)
-            .filter(Balance.transaction_date <= period_start)
+            .filter(Balance.reporting_period_id == period_id)
             .filter(Balance.account_id == self.id)
             .filter(Balance.entity_id == self.entity_id)
         )
@@ -364,7 +359,7 @@ class Account(IsolatingMixin, Recyclable):
             raise InvalidAccountTypeError(
                 "Only Receivable and Payable Accounts can have a statement/schedule."
             )
-        start_date, end_date, period_start, _ = get_dates(
+        start_date, end_date, period_start, period_id = get_dates(
             session, start_date, end_date
         )
 
@@ -410,13 +405,13 @@ class Account(IsolatingMixin, Recyclable):
                     Transaction.transaction_type.in_(Assignment.clearables)
                 )
 
-                # M8: Balances are filtered by date, not by Reporting
-                # Period. A Balance dated after the end date is excluded,
-                # so no negative age can arise; a Balance entered in an
-                # earlier period is carried into this schedule.
+                # The Balances of the end date's Reporting Period, up to the
+                # end date: a mid-year Balance dated after it is left out,
+                # so no negative age can arise.
                 balances = (
                     session.query(Balance)
                     .filter(Balance.account_id == self.id)
+                    .filter(Balance.reporting_period_id == period_id)
                     .filter(Balance.transaction_date <= end_date)
                     .filter(Balance.entity_id == self.entity_id)
                     .order_by(Balance.transaction_date)

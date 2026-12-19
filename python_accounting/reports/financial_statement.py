@@ -11,28 +11,28 @@ Represents an abstraction of a financial statement according to IFRS/GAAP.
 """
 from datetime import datetime
 from enum import StrEnum
-from sqlalchemy import select
 from sqlalchemy.orm.session import Session
 from python_accounting.config import config as configuration
 from python_accounting.exceptions import MixedCurrencyError
 from python_accounting.models import Account
 
 
-def check_single_currency(session: Session) -> None:
+def refuse_mixed_currencies(currencies) -> None:
     """
-    Refuse to report on an Entity whose accounts carry more than one
-    currency (M10). The library has no exchange-rate source and no
-    conversion, so a report that added the figures together would present
-    unlike amounts as one total. The error names the currencies involved.
+    Refuse to add up amounts in more than one currency (M10).
+
+    The library has no exchange-rate source and no conversion (#66), so a
+    report that added the figures together would present unlike amounts as
+    one total. Only the Accounts a report actually adds up count: an Account
+    in another currency that the report leaves out, or whose balance is
+    zero, does not block it.
+
+    Args:
+        currencies (set): The codes of the currencies of the amounts added up.
+
+    Raises:
+        MixedCurrencyError: If there is more than one currency, naming them.
     """
-    currencies = sorted(
-        {
-            account.currency.code
-            for account in session.scalars(
-                select(Account).filter(Account.entity_id == session.entity.id)
-            ).all()
-        }
-    )
     if len(currencies) > 1:
         raise MixedCurrencyError(currencies)
 
@@ -62,10 +62,8 @@ class FinancialStatement:
 
     def __init__(self, session: Session) -> None:
         self.session = session
-        # M10: every report refuses a multi-currency entity up front (see
-        # check_single_currency); section_balances refuses per call as well,
-        # so direct callers get the same refusal.
-        check_single_currency(session)
+        self.currencies = set()
+        """(set): The codes of the currencies of the Accounts the report adds up."""
         self.title = configuration.reports[self.config]["title"]
 
         # Financial Statement Sections
@@ -113,6 +111,7 @@ class FinancialStatement:
                 balances = Account.section_balances(
                     self.session, [account_type], start_date, end_date, full_balance
                 )
+                self.currencies |= balances["currencies"]
                 account_type = Account.AccountType[account_type].value
                 if balances["closing"] != 0:
                     self.accounts[section][account_type] = balances["categories"]
@@ -121,6 +120,9 @@ class FinancialStatement:
                     self.balances[
                         "debit" if balances["closing"] >= 0 else "credit"
                     ] += balances["closing"]
+        # M10: the sections are added together, so each section passing on
+        # its own is not enough.
+        refuse_mixed_currencies(self.currencies)
 
     def _print_title(self) -> str:
         # pylint: disable=line-too-long
