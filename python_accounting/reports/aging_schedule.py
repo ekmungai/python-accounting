@@ -13,6 +13,7 @@ Represents amounts oustanding to/from suppliers/clients, grouped by their age.
 from datetime import datetime
 from python_accounting.models import Account
 from python_accounting.config import config
+from python_accounting.reports.financial_statement import refuse_mixed_currencies
 from python_accounting.utils.dates import get_dates
 
 
@@ -68,6 +69,7 @@ class AgingSchedule:
         self.accounts = []
         self.balances = {k: 0 for k, v in self.brackets.items()}
         _, self.end_date, _, _ = get_dates(session, None, end_date)
+        currencies = set()
 
         for account, transactions in [
             (
@@ -80,9 +82,13 @@ class AgingSchedule:
             .all()
         ]:
             if transactions:
+                currencies.add(account.currency.code)
                 account.balances = {k: 0 for k, v in self.brackets.items()}
                 self._allocate_balances(transactions, account)
                 self.accounts.append(account)
+        # M10: the schedule adds up the outstanding amounts of the accounts it
+        # reports, so it refuses when they are in more than one currency.
+        refuse_mixed_currencies(currencies)
 
     def __repr__(self) -> str:
         return f"{self.account_type} Aging Schedule as at {str(self.end_date)}"

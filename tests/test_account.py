@@ -519,29 +519,37 @@ def test_account_section_balances(session, entity, currency):
         session, [Account.AccountType.RECEIVABLE]
     )
     assert receivables_balances["opening"] == 70
-    assert receivables_balances["movement"] == -110
+    # L7: movement is the true accounting sign now; the old code negated
+    # it for the cashflow display (the cashflow statement applies that
+    # sign itself), so this used to read -110.
+    assert receivables_balances["movement"] == 110
     assert receivables_balances["closing"] == 180
     assert len(receivables_balances["categories"]) == 2
-    assert receivables_balances["categories"][category1.name]["total"] == 70
-    assert receivables_balances["categories"][category1.name]["accounts"] == [account1]
+    # L7: categories are keyed by id, not by name.
+    assert receivables_balances["categories"][category1.id]["total"] == 70
+    assert receivables_balances["categories"][category1.id]["accounts"] == [
+        account1
+    ]
 
     revenues_balances = Account.section_balances(
         session, [Account.AccountType.OPERATING_REVENUE]
     )
     assert revenues_balances["opening"] == 0
-    assert revenues_balances["movement"] == 100
+    # L7: true sign; used to read 100 (negated).
+    assert revenues_balances["movement"] == -100
     assert revenues_balances["closing"] == -100
     assert len(revenues_balances["categories"]) == 1
-    assert revenues_balances["categories"][category3.name]["total"] == -100
-    assert revenues_balances["categories"][category3.name]["accounts"] == [account3]
+    assert revenues_balances["categories"][category3.id]["total"] == -100
+    assert revenues_balances["categories"][category3.id]["accounts"] == [account3]
 
     control_balances = Account.section_balances(session, [Account.AccountType.CONTROL])
     assert control_balances["opening"] == 0
-    assert control_balances["movement"] == 10
+    # L7: true sign; used to read 10 (negated).
+    assert control_balances["movement"] == -10
     assert control_balances["closing"] == -10
     assert len(control_balances["categories"]) == 1
-    assert control_balances["categories"][category4.name]["total"] == -10
-    assert control_balances["categories"][category4.name]["accounts"] == [account4]
+    assert control_balances["categories"][category4.id]["total"] == -10
+    assert control_balances["categories"][category4.id]["accounts"] == [account4]
 
 
 def test_bank_account_statement(session, entity, currency):

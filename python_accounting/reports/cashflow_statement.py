@@ -10,7 +10,10 @@ Represents the movement of liquid funds of an Entity.
 
 """
 from datetime import datetime
-from python_accounting.reports.financial_statement import FinancialStatement
+from python_accounting.reports.financial_statement import (
+    FinancialStatement,
+    refuse_mixed_currencies,
+)
 from python_accounting.config import config
 from python_accounting.utils.dates import get_dates
 from python_accounting.models import Account
@@ -48,6 +51,8 @@ class CashflowStatement(FinancialStatement):
             end_date,
             True,
         )
+        self.currencies |= cash_balances["currencies"]
+        refuse_mixed_currencies(self.currencies)
 
         # Beginning cash balance
         self.balances["NET_CASH_FLOW"]["Beginning Cash Balance"] = cash_balances[
@@ -55,9 +60,18 @@ class CashflowStatement(FinancialStatement):
         ]
 
         # Net Cash Flow
+        # L9: sum the section totals explicitly, excluding the net key
+        # itself. The old sum over all of self.totals.values() included
+        # self.totals["NET_CASH_FLOW"], which was correct only because
+        # that entry was still 0 at this point; any earlier population
+        # would have double counted it.
         self.balances["NET_CASH_FLOW"]["Net Cash Flow"] = self.totals[
             "NET_CASH_FLOW"
-        ] = sum(v for v in self.totals.values())
+        ] = sum(
+            total
+            for key, total in self.totals.items()
+            if key != self.sections.NET_CASH_FLOW.name
+        )
 
         # Ending Cash Balance
         self.result_amounts[self.results.END_CASH_BALANCE.name] = (
@@ -106,9 +120,16 @@ class CashflowStatement(FinancialStatement):
                     end_date,
                     full_balance,
                 )
+                self.currencies |= balances["currencies"]
                 if balances["movement"] != 0:
-                    self.balances[section][label[1]] = balances["movement"]
-                    self.totals[section] += balances["movement"]
+                    # L7: the cashflow display sign is applied here, in
+                    # this report's own state. section_balances returns
+                    # the true movement; the old code read a movement
+                    # that had already been negated onto the account
+                    # object, so the sign lived in shared state.
+                    self.balances[section][label[1]] = balances["movement"] * -1
+                    self.totals[section] += balances["movement"] * -1
+        refuse_mixed_currencies(self.currencies)
 
     def _print_section(self, section, factor=1) -> str:
         content = f"\n{section.value}"

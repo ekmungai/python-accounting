@@ -107,13 +107,36 @@ class IncomeStatement(FinancialStatement):
 
         """
         # pylint: enable=line-too-long
+        # L8: full_balance=False, matching the income statement's own use
+        # in __init__. The two statements must agree on net profit; with
+        # True here they could disagree if income statement accounts ever
+        # carried opening balances (Balance.validate rejects those today,
+        # so the value is unchanged, but the agreement no longer relies
+        # on that guard).
         return (
-            Account.section_balances(
-                session,
-                IncomeStatement.Accounts,
-                start_date,
-                end_date,
-                True,
-            )["closing"]
-            * -1
+            IncomeStatement.profit_balances(session, start_date, end_date)["closing"] * -1
+        )
+
+    @staticmethod
+    def profit_balances(
+        session, start_date: datetime = None, end_date: datetime = None
+    ) -> dict:
+        """
+        The section balances of every income statement Account for the period, from which
+        net_profit is taken.
+
+        Args:
+            session (Session): The accounting session to which the report belongs.
+            start_date (datetime): The earliest transaction date for Transaction amounts.
+            end_date (datetime): The latest transaction date for Transaction amounts.
+
+        Returns:
+            dict: The balances, as `Account.section_balances` returns them.
+        """
+        return Account.section_balances(
+            session,
+            IncomeStatement.Accounts,
+            start_date,
+            end_date,
+            False,
         )

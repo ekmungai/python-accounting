@@ -243,7 +243,10 @@ def test_balance_sheet(session, entity, currency):
     assert statement.balances["EQUITY"]["Reconciliation"] == 70
 
     assert statement.balances["debit"] == 490
-    assert statement.balances["credit"] == -490
+    # L8: the credit bucket matches the printed sections (liabilities -213
+    # plus equity -77). It used to read -490 because the balance sheet
+    # added net profit (-200) into the shared bucket after _get_sections.
+    assert statement.balances["credit"] == -290
 
     # results
     assert statement.result_amounts["NET_ASSETS"] == 207

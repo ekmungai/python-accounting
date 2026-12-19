@@ -13,7 +13,10 @@ Represents the financial position of an Entity.
 from datetime import datetime
 from enum import StrEnum
 from python_accounting.utils.dates import get_dates
-from python_accounting.reports.financial_statement import FinancialStatement
+from python_accounting.reports.financial_statement import (
+    FinancialStatement,
+    refuse_mixed_currencies,
+)
 
 from python_accounting.models import Account
 
@@ -64,8 +67,17 @@ class BalanceSheet(FinancialStatement):
         )
 
         # Net Profit
-        net_profit = IncomeStatement.net_profit(session, self.start_date, self.end_date)
-        self.balances["credit"] += net_profit * -1
+        profit = IncomeStatement.profit_balances(session, self.start_date, self.end_date)
+        # M10: net profit is added into equity, so its currencies count too.
+        self.currencies |= profit["currencies"]
+        refuse_mixed_currencies(self.currencies)
+        net_profit = profit["closing"] * -1
+        # L8: the credit bucket is no longer adjusted here. The old code
+        # added net_profit to self.balances["credit"], so the bucket no
+        # longer matched the printed sections (it read -490 where the
+        # sections sum to -290). The adjusted figure fed no result -- its
+        # only consumer was the test asserting the mutated bucket -- so
+        # there is no local variable to keep; the mutation is removed.
 
         # Total Equity
         self.result_amounts[self.results.TOTAL_EQUITY.name] = (

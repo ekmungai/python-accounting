@@ -181,7 +181,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         transaction: Transaction,
         entry_type: Balance.BalanceType,
     ) -> None:
-        if posts == []:
+        if not posts:
             return None
         post, post_amount = posts[0]
         return Ledger._allocate_amount(
@@ -229,7 +229,16 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _post_simple(session, transaction: Transaction) -> None:
-        for line_item in transaction.line_items:
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            line_tax_amounts_for_items,
+        )
+
+        lines = list(transaction.line_items)
+        _, tax_amounts = line_tax_amounts_for_items(lines)
+        tax_by_line = {
+            id(line_item): amount for line_item, amount in zip(lines, tax_amounts)
+        }
+        for line_item in lines:
             amount = line_item.amount * line_item.quantity
             post, folio = Ledger._transaction_ledgers(transaction)
             post.transaction_id = folio.transaction_id = transaction.id
@@ -241,11 +250,9 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
             if line_item.tax_id:
                 tax_post, tax_folio = deepcopy(post), deepcopy(folio)
-                tax_post.amount = tax_folio.amount = (
-                    amount - (amount / (1 + line_item.tax.rate / Decimal("100")))
-                    if line_item.tax_inclusive
-                    else amount * line_item.tax.rate / 100
-                )
+                # The same quantized per-line tax the Transaction.tax summary
+                # reports, so the summary and the stored ledgers agree.
+                tax_post.amount = tax_folio.amount = tax_by_line[id(line_item)]
                 tax_post.post_account_id = tax_folio.folio_account_id = (
                     line_item.account_id
                     if line_item.tax_inclusive
