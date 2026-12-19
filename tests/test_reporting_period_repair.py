@@ -351,7 +351,7 @@ def test_repair_is_visible_before_commit_and_not_committed(
 def test_year_shift_keeps_balance_with_custom_transaction_no(
     session, entity, currency, freeze_today
 ):
-    """Shifting a premature period with no running period keeps custom Balance numbers"""
+    """Shifting a premature period with no running period keeps custom Balance numbers."""
 
     freeze_today(YEAR, 3, 15)
     entity.year_start = 7
@@ -369,4 +369,3 @@ def test_year_shift_keeps_balance_with_custom_transaction_no(
     assert custom.transaction_no == "CUSTOM-001"
     assert default.reporting_period_id == period_id
     assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
-
