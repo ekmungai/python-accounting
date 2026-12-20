@@ -1,3 +1,10 @@
+# tests/test_explicit_entity_filters.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression tests for explicit entity filters (L5).
 
 Before this fix Account.section_balances, Balance.opening_trial_balance,

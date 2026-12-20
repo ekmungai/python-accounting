@@ -1,5 +1,12 @@
-import pytest
+# tests/test_reporting_period.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from sqlalchemy import select
 from python_accounting.models import ReportingPeriod, Entity
 from python_accounting.exceptions import (

@@ -1,6 +1,13 @@
-import pytest
+# tests/test_supplier_payment.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
-from python_accounting.models import Account, Tax, LineItem, Balance
+import pytest
+from python_accounting.models import Account, LineItem, Balance
 from python_accounting.transactions import SupplierPayment
 from python_accounting.exceptions import (
     InvalidMainAccountError,

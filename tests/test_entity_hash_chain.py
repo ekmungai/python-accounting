@@ -1,3 +1,10 @@
+# tests/test_entity_hash_chain.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Per-entity Ledger hash chain (C1, H1, M1, M4).
 
 Ports the live C1 probe: three CashSales post six ledger rows, and
@@ -16,7 +23,6 @@ import random
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import select
 
 from python_accounting.config import config

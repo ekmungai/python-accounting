@@ -5,3 +5,4 @@ _pycache_
 .tox
 dist/
 docs/_build/
+.venv/

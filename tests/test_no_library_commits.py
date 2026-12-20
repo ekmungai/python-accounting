@@ -1,3 +1,10 @@
+# tests/test_no_library_commits.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """The library never commits the caller's session (H3).
 
 Posting, deleting, restoring, destroying, setting the Reporting
@@ -147,7 +154,7 @@ def test_failed_compound_posting_leaves_nothing_committed(
     # The caller's unit of work fails after posting, so it rolls back.
     session.rollback()
 
-    assert _ledgers_for(session, transaction.id) == []
+    assert not _ledgers_for(session, transaction.id)
     assert not transaction.is_posted
 
 
@@ -167,10 +174,10 @@ def test_posting_does_not_commit_unrelated_pending_work(
     session.rollback()
 
     assert session.get(Account, pending.id) is None
-    assert _ledgers_for(session, document.id) == []
+    assert not _ledgers_for(session, document.id)
 
 
-def test_adding_an_entity_does_not_commit_the_session(
+def test_adding_an_entity_does_not_commit_the_session(  # pylint: disable=unused-argument
     session, engine, entity, currency
 ):
     """Adding a record in a new year no longer commits the session.
@@ -185,12 +192,9 @@ def test_adding_an_entity_does_not_commit_the_session(
     fresh.add(new_entity)
     fresh.rollback()
 
-    assert (
-        fresh.scalars(
-            select(Entity).where(Entity.name == "Fresh Entity")
-        ).all()
-        == []
-    )
+    assert not fresh.scalars(
+        select(Entity).where(Entity.name == "Fresh Entity")
+    ).all()
     fresh.close()
 
 

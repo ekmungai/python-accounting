@@ -1,3 +1,10 @@
+# tests/test_test_database_guard.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """The test fixture must never drop an application's own tables.
 
 It drops and recreates its tables in a persistent database, so it

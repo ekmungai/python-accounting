@@ -1,6 +1,13 @@
-import pytest
+# tests/test_account.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 from decimal import Decimal
+import pytest
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from python_accounting.models import (
@@ -100,7 +107,7 @@ def test_account_validation(session, entity, currency):
     session.flush()
 
     account = session.get(Account, account.id)
-    account.name == "Test Account Three"
+    assert account.name == "Test Account Three"
     assert account.account_code == 50002
 
     category = Category(
@@ -164,7 +171,6 @@ def test_account_validation(session, entity, currency):
 def test_account_isolation(session, entity, currency):
     """Tests the isolation of account objects by entity"""
 
-    year = datetime.today().year
     entity2 = Entity(name="Test Entity Two")
     session.add(entity2)
     session.flush()
@@ -835,7 +841,7 @@ def test_bank_account_statement(session, entity, currency):
     )
 
     assert statement["opening_balance"] == 70
-    assert statement["transactions"] == []
+    assert not statement["transactions"]
     assert statement["closing_balance"] == 70
 
 

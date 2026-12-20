@@ -1,5 +1,12 @@
-import pytest
+# tests/test_assignment.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from dateutil.relativedelta import relativedelta
 from python_accounting.transactions import ClientReceipt, ClientInvoice, JournalEntry
 from python_accounting.models import Account, Assignment, Balance, LineItem, Transaction
@@ -100,8 +107,8 @@ def test_assignment_entity(session, entity, currency):
     assert transaction2.assignments(session)[0] == assignment
 
     balance.unclear(session)
-    assert balance.clearances(session) == []
-    assert transaction2.assignments(session) == []
+    assert not balance.clearances(session)
+    assert not transaction2.assignments(session)
 
     session.rollback()
 
@@ -109,8 +116,8 @@ def test_assignment_entity(session, entity, currency):
     assert transaction2.assignments(session)[0] == assignment
 
     transaction2.unassign(session)
-    assert balance.clearances(session) == []
-    assert transaction2.assignments(session) == []
+    assert not balance.clearances(session)
+    assert not transaction2.assignments(session)
 
 
 def test_assignment_validation(session, entity, currency):
@@ -202,8 +209,11 @@ def test_assignment_validation(session, entity, currency):
         session.add(assignment)
     assert (
         str(e.value)
-        == """ClientInvoice Transaction cannot be assigned. Assignment
-         Transaction type must be one of: Client Receipt, Supplier Payment, Credit Note, Debit Note, Journal Entry."""
+        == (
+            "ClientInvoice Transaction cannot be assigned. Assignment\n"
+            "         Transaction type must be one of: Client Receipt, Supplier Payment,"
+            " Credit Note, Debit Note, Journal Entry."
+        )
     )
     session.expunge(assignment)
 

@@ -1,3 +1,10 @@
+# tests/test_reporting_period_repair.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 
 import pytest
@@ -129,7 +136,7 @@ def test_repair_relabels_the_only_period(session, entity, currency, freeze_today
     findings = find(session)
     assert len(findings.periods) == 1
     assert findings.periods[0].previous is None
-    assert findings.balances == []
+    assert not findings.balances
     assert repair(session, findings) == 1
     # Explicit commit: repair no longer commits the session.
     session.commit()
@@ -141,7 +148,7 @@ def test_repair_relabels_the_only_period(session, entity, currency, freeze_today
     assert balance.transaction_no.endswith(str(YEAR - 1))
     assert bank.closing_balance(session) == 50
 
-    assert find(session).periods == []
+    assert not find(session).periods
 
 
 def test_repair_restores_a_rolled_over_entity(
@@ -201,8 +208,8 @@ def test_repair_restores_a_rolled_over_entity(
     )
     session.flush()
 
-    assert find(session).periods == []
-    assert find(session).balances == []
+    assert not find(session).periods
+    assert not find(session).balances
 
 
 def test_period_count_is_reused_after_repair(session, entity, currency, old_rollover, freeze_today):
@@ -241,7 +248,7 @@ def test_balance_of_a_begun_period_is_found_by_when_it_was_created(
     _set_created_at(session, correct, datetime(YEAR, 8, 10))
 
     findings = find(session)
-    assert findings.periods == []
+    assert not findings.periods
     assert [f.balance.id for f in findings.balances] == [balance.id]
     assert findings.balances[0].target.id == running.id
     assert bank.closing_balance(session) == 100
@@ -299,8 +306,8 @@ def test_january_year_is_not_checked(session, entity, currency, freeze_today):
     _balance(session, entity, bank)
 
     findings = find(session)
-    assert findings.periods == []
-    assert findings.balances == []
+    assert not findings.periods
+    assert not findings.balances
 
 
 def test_repair_rolls_back_on_failure(

@@ -1,5 +1,12 @@
-import pytest
+# tests/test_supplier_bill.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from python_accounting.models import Account, Tax, LineItem, Balance
 from python_accounting.transactions import SupplierBill
 from python_accounting.exceptions import (
@@ -135,6 +142,9 @@ def test_supplier_bill_validation(session, entity, currency):
         transaction.line_items.add(line_item1)
     assert (
         str(e.value)
-        == """SupplierBill Transaction Line Item Account type must
-         be one of: Operating Expense, Direct Expense, Overhead Expense, Other Expense, Non Current Asset, Current Asset, Inventory."""
+        == (
+            "SupplierBill Transaction Line Item Account type must\n"
+            "         be one of: Operating Expense, Direct Expense, Overhead Expense,"
+            " Other Expense, Non Current Asset, Current Asset, Inventory."
+        )
     )

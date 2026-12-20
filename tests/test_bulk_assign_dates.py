@@ -1,3 +1,10 @@
+# tests/test_bulk_assign_dates.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression tests for bulk assignment dates (M9).
 
 Before this fix bulk_assign stamped assignments with today, chose targets

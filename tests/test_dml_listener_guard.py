@@ -1,3 +1,10 @@
+# tests/test_dml_listener_guard.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Core DML issued through an AccountingSession must not crash in the
 entity filter listener (N1).
 

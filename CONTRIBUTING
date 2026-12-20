@@ -9,6 +9,87 @@ I am acutely aware that as a professionally trained Accountant I may have used s
 1. Fork it
 2. Create your feature branch (`git checkout -b feature/fooBar`)
 3. Write tests for the feature
-3. Commit your changes (`git commit -am 'Add some fooBar'`)
-4. Push to the branch (`git push origin feature/fooBar`)
-5. Create a new Pull Request
+4. Commit your changes (`git commit -am 'Add some fooBar'`)
+5. Push to the branch (`git push origin feature/fooBar`)
+6. Create a new Pull Request
+
+Contributors are added to AUTHORS in the PR that merges their first
+contribution. Anyone who would rather not be listed can say so.
+
+## Development setup
+
+Install the pinned Poetry version, then install the project
+dependencies (Python 3.11 or later):
+
+```bash
+pipx install poetry==2.5.2
+poetry install
+```
+
+`poetry install` also installs the MySQL and PostgreSQL drivers,
+which are built from source, so a compiler and the client libraries
+of both databases are needed first. On Debian and Ubuntu:
+
+```bash
+apt-get install gcc pkg-config python3-dev libpq-dev default-libmysqlclient-dev
+```
+
+## Tests
+
+Run the suite with coverage, exactly as CI does on feature branches
+(`.github/workflows/test.yml`). Coverage must stay at or above 95%:
+
+```bash
+poetry run pytest -v --cov=python_accounting --cov-report=term-missing --cov-fail-under=95
+```
+
+To run the suite against a live MySQL or PostgreSQL database, point
+`PYTHON_ACCOUNTING_TEST_DATABASE_URL` at a scratch database first (the tables are dropped
+and recreated for every test, so never point it at real data):
+
+```bash
+PYTHON_ACCOUNTING_TEST_DATABASE_URL=mysql+mysqldb://root:root@127.0.0.1:3306/accounting_test poetry run pytest -v
+PYTHON_ACCOUNTING_TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/accounting_test poetry run pytest -v
+```
+
+## Lint
+
+Lint the library with the full default set, then lint the tests and
+the Sphinx config with the test-appropriate checks disabled (see
+`.github/workflows/test.yml` for the list and why each is disabled):
+
+```bash
+poetry run pylint ./python_accounting
+poetry run pylint ./tests ./docs/conf.py --disable=duplicate-code,missing-module-docstring,missing-class-docstring,missing-function-docstring,too-many-arguments,too-many-locals,too-many-statements,too-many-positional-arguments,too-many-lines,redefined-outer-name,singleton-comparison,unidiomatic-typecheck,invalid-name,redefined-builtin
+```
+
+Both commands must exit clean. The same two commands run in
+`tox.ini` (`poetry run pytest` there also carries the coverage gate).
+
+## Security scans
+
+CI runs a dependency audit (`pip-audit` over the full locked set)
+and a Gitleaks secret scan on every pull request and on pushes to
+branches other than `main`, and the audit also runs weekly.
+Dependabot opens weekly update pull requests for the pip
+dependencies and the GitHub Actions the workflows use. A pull request must not add a
+known-vulnerable locked dependency.
+
+## Release
+
+Releases are cut from GitHub, not from a local machine
+(`.github/workflows/release.yml`):
+
+1. Bump the version in `pyproject.toml`.
+2. Create a GitHub release whose tag matches the version exactly
+   (for example tag `v2.2.0` for version `2.2.0`); the workflow
+   refuses to publish if they differ.
+3. CI tests and lints first, then builds the distributions and
+   publishes them to PyPI with OIDC trusted publishing, and finally
+   attaches the distributions to the release.
+
+To check the build locally before releasing:
+
+```bash
+poetry build
+```

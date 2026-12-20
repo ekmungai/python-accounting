@@ -1,3 +1,10 @@
+# tests/test_entity_chain_lock.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Sessions posting for the same Entity take turns under the entity hash chain (#52)."""
 
 import threading

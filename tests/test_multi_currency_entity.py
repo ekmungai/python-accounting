@@ -1,3 +1,10 @@
+# tests/test_multi_currency_entity.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Tests for Entity.multi_currency enforcement (M10).
 
 An Entity that is not multi-currency and has a reporting currency set
