@@ -1,3 +1,10 @@
+# tests/test_schedule_balance_dates.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression tests for schedule Balance dates (M8).
 
 Before this fix the schedule took every Balance of the Reporting Period

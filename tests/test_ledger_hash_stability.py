@@ -1,3 +1,10 @@
+# tests/test_ledger_hash_stability.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """A posted Ledger keeps its hash; erasing re-links the chain (H4).
 
 A posted Ledger's hash is never recomputed on an edit: an ORM edit

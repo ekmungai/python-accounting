@@ -1,3 +1,10 @@
+# tests/test_timestamp_enforcement.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Timestamps are UTC, have a server default, and are refreshed on Core paths (H5, L1).
 
 SQLite drops the timezone on storage, so a value read back from the

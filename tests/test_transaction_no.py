@@ -1,3 +1,10 @@
+# tests/test_transaction_no.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Transaction numbers are unique per Entity, even when two sessions record at once (#58)."""
 
 import threading

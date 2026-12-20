@@ -1,3 +1,10 @@
+# tests/test_verify_ledger.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Library-level verification of the per-entity Ledger hash chain (C3, M2).
 
 `verify_ledger` walks each Entity's chain in id order, recomputes

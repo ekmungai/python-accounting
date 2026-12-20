@@ -1,3 +1,10 @@
+# tests/test_listener_scope.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Ledger hashing and timestamp refresh are AccountingSession-scoped (H2, M5).
 
 The mapper-global Ledger after_insert hash listener and the Base

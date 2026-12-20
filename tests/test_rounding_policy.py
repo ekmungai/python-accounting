@@ -1,3 +1,10 @@
+# tests/test_rounding_policy.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression and property tests for the explicit rounding policy (M6).
 
 One mode, ROUND_HALF_UP (MONEY_ROUNDING); every money result is quantized

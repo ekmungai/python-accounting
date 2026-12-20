@@ -1,3 +1,10 @@
+# tests/test_ledger_rehash.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Re-hashing existing Ledger records when switching the hash chain (#53)."""
 
 import re

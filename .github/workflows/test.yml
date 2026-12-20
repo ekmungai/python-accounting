@@ -11,7 +11,8 @@ on:
     branches:
       - main
   # New advisories can make a previously clean lockfile vulnerable
-  # without any code change, so the audit job also runs weekly.
+  # without any code change, so the audit job also runs weekly. The
+  # other jobs skip the scheduled run.
   schedule:
     - cron: "0 6 * * 1"
 
@@ -20,6 +21,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -74,6 +76,7 @@ jobs:
   # Secret scan with the same tool the live verification used, which
   # reported 0 leaks over 107 commits.
   secret-scan:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -90,12 +93,13 @@ jobs:
   # PYTHON_ACCOUNTING_TEST_DATABASE_URL when set (falling back to SQLite), and the URL must
   # point at the scratch database the service container provides.
   live-mysql:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: accounting_test
@@ -123,6 +127,7 @@ jobs:
         poetry run pytest -v
 
   live-postgres:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

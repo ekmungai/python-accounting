@@ -1,3 +1,10 @@
+# tests/test_balance_sheet_purity.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression tests for balance sheet purity (L8).
 
 Before this fix the balance sheet added net profit into the shared

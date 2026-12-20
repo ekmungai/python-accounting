@@ -69,9 +69,10 @@ Both commands must exit clean. The same two commands run in
 ## Security scans
 
 CI runs a dependency audit (`pip-audit` over the full locked set)
-and a Gitleaks secret scan on every push and pull request, plus a
-weekly scheduled run, and Dependabot opens weekly update pull
-requests for the pip dependencies. A pull request must not add a
+and a Gitleaks secret scan on every pull request and on pushes to
+branches other than `main`, and the audit also runs weekly.
+Dependabot opens weekly update pull requests for the pip
+dependencies and the GitHub Actions the workflows use. A pull request must not add a
 known-vulnerable locked dependency.
 
 ## Release

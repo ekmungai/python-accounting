@@ -1,4 +1,4 @@
-# tramsactions/__init__.py
+# transactions/__init__.py
 # Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #

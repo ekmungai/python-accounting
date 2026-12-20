@@ -1,3 +1,10 @@
+# tests/test_configurable_precision.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Regression tests for configurable amount precision (M7, issue #46 and #47).
 
 DECIMAL(13, 4) held at most 999,999,999.9999, so one billion could not be

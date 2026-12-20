@@ -1,3 +1,10 @@
+# tests/test_ledger_entity_index.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """The predecessor lookup of the entity hash chain is served by an index."""
 
 import pytest

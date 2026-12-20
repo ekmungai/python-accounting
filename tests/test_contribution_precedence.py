@@ -1,3 +1,10 @@
+# tests/test_contribution_precedence.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Transaction.contribution() must subtract the credit side (H6).
 
 The expression was written as ``debit or 0 - credit or 0``. Because

@@ -1,3 +1,10 @@
+# tests/test_ledger_hash_chain.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """The ledger hash chain links each Ledger record to the previous Ledger record of its Entity."""
 
 from datetime import datetime
