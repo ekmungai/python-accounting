@@ -17,7 +17,7 @@ dependencies = [
 packages = [{include = "python_accounting"}, {include = "config.toml"}]
 
 [tool.poetry.group.test.dependencies]
-pytest = "^9.1.1"
+pytest = "^9.2.0"
 hypothesis = "^6.0"
 pytest-cov = "^7.0.0"
 
