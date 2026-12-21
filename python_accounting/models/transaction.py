@@ -89,7 +89,8 @@ class Transaction(IsolatingMixin, Recyclable):
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the Currency associated with the Transaction: its main Account's
     Currency, or, for a Journal Entry, the Entity's reporting Currency if it is set to it,
-    which changes only the reporting Currency balances of its Accounts."""
+    which changes only the reporting Currency balance of its main Account. Its Line Items
+    must then be on Accounts in the reporting Currency."""
     exchange_rate: Mapped[Decimal] = mapped_column(rate_type(), nullable=True)
     """
     (`Decimal`, optional): Reporting Currency units per one unit of the Transaction's
@@ -445,8 +446,9 @@ class Transaction(IsolatingMixin, Recyclable):
         """Whether this is a Journal Entry set in the reporting Currency.
 
         A Transaction is in its main Account's Currency, except a Journal Entry given
-        the Entity's reporting Currency: it changes only the reporting Currency balances
-        of its Accounts, as an exchange difference does, whatever their own Currency.
+        the Entity's reporting Currency: it changes only the reporting Currency balance
+        of its main Account, as an exchange difference does, whatever that Account's own
+        Currency. Its Line Items must be on Accounts in the reporting Currency.
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Entity,

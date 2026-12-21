@@ -512,10 +512,11 @@ session.commit()
 - **Account balances.** `opening_balance`, `balance_movement`, `closing_balance` and `statement` give an Account's balance in its own currency by default. With `local=True` they give it in the reporting currency.
 - **Reports.** The financial statements and the ageing schedule add amounts in the reporting currency. An Entity with no reporting currency converts nothing and works as before.
 - **Exchange differences on settlement.** When an Assignment clears a foreign invoice, bill or Balance with a payment at a different rate, the library posts the difference for you (IAS 21.28 and ASC 830-20-35-1).
-  - It is posted when the Assignment is saved, as a Journal Entry in the reporting currency dated on the Assignment date. `assignment.exchange_difference_id` links it.
+  - It is posted when the Assignment is saved, as a Journal Entry in the reporting currency dated on the Assignment date. `assignment.exchange_difference_id` links it. The date must be in an open Reporting Period and not at its exact start, otherwise the Assignment is refused with `ExchangeDifferenceDateError`.
+  - Each side is valued at its own rate, except on the Assignment that uses up the invoice or the payment: it takes what is left of that side's posted amount in the reporting currency. Once both are used up, the control Account is cleared in the reporting currency to the last decimal place.
   - The Journal Entry moves the difference between the control Account and the Entity's `exchange_differences_account_id`, which must be a Non Operating Revenue Account in the reporting currency. A credit balance on it is a gain, a debit balance a loss.
   - An Assignment whose difference has been posted can be neither changed nor deleted.
-- **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balances of its Accounts, whatever their own currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
+- **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
 
 ```python
 entity.exchange_differences_account_id = exchange_differences.id

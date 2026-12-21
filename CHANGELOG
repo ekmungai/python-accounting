@@ -74,8 +74,13 @@
   Assignment. It is a Journal Entry in the reporting currency, linked
   by `Assignment.exchange_difference_id`, between the control Account
   and the Entity's new `exchange_differences_account_id` (a Non
-  Operating Revenue Account in the reporting currency). An Assignment
-  with a posted difference can be neither changed nor deleted. A
+  Operating Revenue Account in the reporting currency). The Assignment
+  that uses up the invoice or the payment takes what is left of its
+  posted reporting currency amount, so the control Account clears
+  exactly. An Assignment with a difference must be dated in an open
+  Reporting Period, not at its start (`ExchangeDifferenceDateError`).
+  An Assignment with a posted difference can be neither changed nor
+  deleted. A
   Journal Entry given the reporting currency changes only reporting
   currency balances, and Transactions in a currency other than their
   Account's can be neither assigned nor cleared. New columns on

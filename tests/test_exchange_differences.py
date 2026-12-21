@@ -19,12 +19,19 @@ from decimal import Decimal
 import pytest
 
 from python_accounting.exceptions import (
+    ExchangeDifferenceDateError,
     InvalidAssignmentCurrencyError,
     InvalidExchangeDifferencesAccountError,
     MissingExchangeDifferencesAccountError,
     PostedExchangeDifferenceError,
 )
-from python_accounting.models import Account, Assignment, Balance, Transaction
+from python_accounting.models import (
+    Account,
+    Assignment,
+    Balance,
+    ReportingPeriod,
+    Transaction,
+)
 from python_accounting.transactions import (
     ClientInvoice,
     ClientReceipt,
@@ -67,9 +74,9 @@ def fixture_books(session, entity, currency, eur):
     }
 
 
-def _assign(session, payment, cleared, amount):
+def _assign(session, payment, cleared, amount, assignment_date=None):
     assignment = Assignment(
-        assignment_date=datetime.now(),
+        assignment_date=assignment_date or datetime.now(),
         transaction_id=payment.id,
         assigned_id=cleared.id,
         assigned_type=cleared.__class__.__name__,
@@ -264,3 +271,90 @@ def test_reporting_currency_journal_entry(session, entity, books):
 
     with pytest.raises(InvalidAssignmentCurrencyError):
         _assign(session, journal, invoice, "3")
+
+
+def test_full_clearance_clears_the_rounding(session, books):
+    """The invoice's Ledger rows are rounded line by line: three lines of
+    EUR 33.3333, 33.3333 and 33.3334 at 1.00005 are USD 100.0051, not
+    100.0050. Cleared in full by a receipt at 1.0, the difference takes the
+    invoice's posted amount, so the client clears in USD to the last place."""
+    invoice = _document(
+        session,
+        ClientInvoice,
+        books["client"],
+        [(books["revenue"], a) for a in ("33.3333", "33.3333", "33.3334")],
+        exchange_rate=Decimal("1.00005"),
+    )
+    receipt = _document(
+        session,
+        ClientReceipt,
+        books["client"],
+        [(books["bank"], "100")],
+        exchange_rate=Decimal("1.0"),
+    )
+    assignment = _assign(session, receipt, invoice, "100")
+    assert assignment.exchange_difference(session) == Decimal("0.0051")
+    assert books["exchange"].closing_balance(session) == Decimal("0.0051")
+    assert books["client"].closing_balance(session, local=True) == 0
+
+
+def test_partial_clearances_add_up_to_the_posted_amounts(session, books):
+    """Two receipts at 1.00005 clear three invoices at 1.1 in four
+    Assignments; the ones that use up an invoice or a receipt take what is
+    left of it, so the client clears in USD once everything is matched."""
+    invoices = [
+        _document(
+            session,
+            ClientInvoice,
+            books["client"],
+            [(books["revenue"], a) for a in lines],
+            exchange_rate=Decimal("1.1"),
+        )
+        for lines in (("10.0001", "10.0001"), ("30.0003",), ("33.3331", "16.6664"))
+    ]
+    receipts = [
+        _document(
+            session,
+            ClientReceipt,
+            books["client"],
+            [(books["bank"], amount)],
+            exchange_rate=Decimal("1.00005"),
+        )
+        for amount in ("40.0003", "59.9997")
+    ]
+    _assign(session, receipts[0], invoices[0], "20.0002")
+    _assign(session, receipts[0], invoices[1], "20.0001")
+    _assign(session, receipts[1], invoices[1], "10.0002")
+    _assign(session, receipts[1], invoices[2], "49.9995")
+    assert books["client"].closing_balance(session) == 0
+    assert books["client"].closing_balance(session, local=True) == 0
+
+
+@pytest.mark.parametrize("case", ["period start", "no period", "closed period"])
+def test_assignment_date_must_take_a_journal_entry(session, entity, books, case):
+    """The difference is dated on the Assignment date, so an Assignment with a
+    difference is refused, before anything is written, on a date no Journal
+    Entry can take. At equal rates the same date is accepted."""
+    year = datetime.now().year
+    if case == "period start":
+        date = ReportingPeriod.get_period(session, datetime.now()).interval()["start"]
+    elif case == "no period":
+        date = datetime(year + 3, 6, 1)
+    else:
+        period = ReportingPeriod(
+            calendar_year=year - 1, period_count=2, entity_id=entity.id
+        )
+        session.add(period)
+        session.flush()
+        period.status = ReportingPeriod.Status.CLOSED
+        session.commit()
+        date = datetime(year - 1, 6, 1)
+    invoice, receipt = _sale(session, books, "1.1", "1.2")
+    with pytest.raises(ExchangeDifferenceDateError):
+        _assign(session, receipt, invoice, "100", date)
+    session.rollback()
+    assert not session.query(Assignment).all()
+    assert books["exchange"].closing_balance(session) == 0
+
+    invoice, receipt = _sale(session, books, "1.1", "1.1")
+    assert _assign(session, receipt, invoice, "100", date).exchange_difference_id is None

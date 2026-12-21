@@ -34,6 +34,8 @@ from python_accounting.exceptions import (
     InvalidExchangeDifferencesAccountError,
     InvalidAssignmentCurrencyError,
     PostedExchangeDifferenceError,
+    ExchangeDifferenceDateError,
+    MissingReportingPeriodError,
 )
 from python_accounting.utils.rounding import money_quantize
 
@@ -119,15 +121,54 @@ class Assignment(IsolatingMixin, Base):
     def _rate(document) -> Decimal:
         return Decimal(1 if document.exchange_rate is None else document.exchange_rate)
 
-    def _difference(self, transaction, assigned) -> Decimal:
-        # What the pair leaves on the Account in the reporting currency, debit positive:
-        # the cleared amount at its own rate less the same amount at the payment's rate.
-        sign = -1 if assigned.credited else 1
-        return money_quantize(
-            sign
-            * _as_decimal(self.amount)
-            * (Assignment._rate(assigned) - Assignment._rate(transaction))
+    @staticmethod
+    def _rates_differ(transaction, assigned) -> bool:
+        return Assignment._rate(assigned) != Assignment._rate(transaction)
+
+    def _local_portion(self, document, others, local_total) -> Decimal:
+        # The reporting currency value of the amount assigned, on one side of the pair.
+        # It is the amount at the document's rate, except for the Assignment that uses
+        # up the document: it takes what is left of the document's stored local amount,
+        # so the rounding of the document's Ledger rows is cleared with it.
+        rate = Assignment._rate(document)
+        amount = _as_decimal(self.amount)
+        used = [_as_decimal(other.amount) for other in others]
+        if sum(used) + amount != _as_decimal(document.amount):
+            return money_quantize(amount * rate)
+        return _as_decimal(local_total) - sum(
+            (money_quantize(other * rate) for other in used), Decimal(0)
         )
+
+    def _difference(self, session, transaction, assigned) -> Decimal:
+        # What the pair leaves on the Account in the reporting currency, debit positive:
+        # the cleared amount's value at its own rate less its value at the payment's rate.
+        if not Assignment._rates_differ(transaction, assigned):
+            return Decimal(0)
+        others = session.query(Assignment).filter(
+            Assignment.entity_id == self.entity_id
+        )
+        if self.id is not None:
+            others = others.filter(Assignment.id != self.id)
+        if isinstance(assigned, Balance):
+            assigned_local = assigned.local_amount
+        else:
+            assigned_local = abs(
+                assigned.contribution(session, assigned.account, local=True)
+            )
+        cleared = self._local_portion(
+            assigned,
+            others.filter(Assignment.assigned_id == assigned.id).filter(
+                Assignment.assigned_type == assigned.__class__.__name__
+            ),
+            assigned_local,
+        )
+        paid = self._local_portion(
+            transaction,
+            others.filter(Assignment.transaction_id == transaction.id),
+            abs(transaction.contribution(session, transaction.account, local=True)),
+        )
+        sign = -1 if assigned.credited else 1
+        return money_quantize(sign * (cleared - paid))
 
     def exchange_difference(self, session) -> Decimal:
         """
@@ -140,6 +181,12 @@ class Assignment(IsolatingMixin, Base):
         cleared (IAS 21.28 and ASC 830-20-35-1). It is posted to the Entity's exchange
         differences Account when the Assignment is saved.
 
+        Each side is the amount assigned at that side's rate, except on the Assignment
+        that uses up the cleared document or the payment: it takes what is left of that
+        side's amount in the reporting Currency as posted, so once both are used up their
+        Account clears in the reporting Currency exactly. When the rates are the same
+        there is no difference.
+
         Args:
             session (Session): The accounting session to which the Assignment belongs.
 
@@ -148,7 +195,9 @@ class Assignment(IsolatingMixin, Base):
             A positive amount on a Receivable is a loss, a negative one a gain.
         """
         return self._difference(
-            session.get(Transaction, self.transaction_id), self.assigned(session)
+            session,
+            session.get(Transaction, self.transaction_id),
+            self.assigned(session),
         )
 
     @staticmethod
@@ -214,7 +263,7 @@ class Assignment(IsolatingMixin, Base):
         if self.exchange_difference_id is not None:
             return
         transaction = session.get(Transaction, self.transaction_id)
-        difference = self._difference(transaction, self.assigned(session))
+        difference = self._difference(session, transaction, self.assigned(session))
         if difference == 0:
             return
         entity = session.get(Entity, self.entity_id)
@@ -247,6 +296,31 @@ class Assignment(IsolatingMixin, Base):
         self.exchange_difference_id = journal.id
         session.flush()
 
+    def _validate_exchange_difference_date(self, session) -> None:
+        # The difference is a Journal Entry dated on the Assignment date, so the date
+        # must be one a Journal Entry can be recorded on. Checked here, before anything
+        # is written, rather than when the Journal Entry is posted after the flush.
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            ReportingPeriod,
+        )
+
+        date = self.assignment_date
+        try:
+            period = ReportingPeriod.get_period(session, date)
+        except MissingReportingPeriodError as error:
+            year = ReportingPeriod.date_year(date, session.entity)
+            raise ExchangeDifferenceDateError(
+                date, f"there is no Reporting Period for {year}"
+            ) from error
+        if period.status == ReportingPeriod.Status.CLOSED:
+            raise ExchangeDifferenceDateError(
+                date, f"the Reporting Period for {period.calendar_year} is closed"
+            )
+        if date == period.interval()["start"]:
+            raise ExchangeDifferenceDateError(
+                date, "it is the exact start of the Reporting Period"
+            )
+
     def _validate_exchange_difference(self, session, transaction, assigned) -> None:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Account,
@@ -266,10 +340,11 @@ class Assignment(IsolatingMixin, Base):
                 raise PostedExchangeDifferenceError
             return
 
-        if self._difference(transaction, assigned) != 0:
+        if Assignment._rates_differ(transaction, assigned):
             Assignment.exchange_differences_account(
                 session, session.get(Entity, self.entity_id)
             )
+            self._validate_exchange_difference_date(session)
             pending = session.info.setdefault(PENDING_EXCHANGE_DIFFERENCES, [])
             if not any(row is self for row in pending):
                 pending.append(self)
@@ -309,6 +384,7 @@ class Assignment(IsolatingMixin, Base):
             InvalidAssignmentCurrencyError: If either Transaction is in a currency other than its Account's.
             PostedExchangeDifferenceError: If the Assignment is changed after its exchange difference was posted.
             MissingExchangeDifferencesAccountError: If the Assignment has an exchange difference and the Entity has no Account for it.
+            ExchangeDifferenceDateError: If the Assignment has an exchange difference and its date is one a Journal Entry cannot be recorded on.
             InvalidExchangeDifferencesAccountError: If the Entity's exchange differences Account cannot take it.
 
         Returns:

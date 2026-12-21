@@ -615,3 +615,20 @@ class PostedExchangeDifferenceError(AccountingExeption):
             "Assignment cannot be changed or deleted."
         )
         super().__init__()
+
+
+class ExchangeDifferenceDateError(AccountingExeption):
+    """
+    An Assignment's exchange difference cannot be posted on the Assignment's date.
+
+    Args:
+        date (datetime): The Assignment date.
+        reason (str): Why a Journal Entry cannot be recorded on it.
+    """
+
+    def __init__(self, date, reason) -> None:
+        self.message = (
+            f"The exchange difference of this Assignment cannot be posted on {date}, "
+            f"because {reason}. Date the Assignment in an open Reporting Period."
+        )
+        super().__init__()
