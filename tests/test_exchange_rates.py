@@ -1,3 +1,10 @@
+# tests/test_exchange_rates.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 """Tests for exchange rates and amounts in the reporting currency (#66).
 
 An Entity reports in USD and holds Accounts in EUR. A Transaction takes the
@@ -384,6 +391,96 @@ def test_balance_is_converted_once(session, entity, eur):
     assert bank.opening_balance(session) == 200
     assert bank.opening_balance(session, local=True) == 210
 
+
+
+def test_rate_is_in_force_all_of_its_last_day(session, entity, eur):
+    """A rate is in force all day on its valid_to date, and a rate cannot start
+    later on a day another rate ends on: rates run over whole days."""
+    _rate(session, eur, "1.1", datetime(YEAR, 1, 1), datetime(YEAR, 6, 30))
+    _rate(session, eur, "1.2", datetime(YEAR, 7, 1, 9, 30))
+    session.commit()
+
+    assert ExchangeRate.get_rate(
+        session, entity, eur.id, datetime(YEAR, 6, 30, 15)
+    ) == Decimal("1.1")
+    assert ExchangeRate.get_rate(
+        session, entity, eur.id, datetime(YEAR, 7, 1, 8)
+    ) == Decimal("1.2")
+
+    with pytest.raises(OverlappingExchangeRateError):
+        _rate(
+            session, eur, "1.3", datetime(YEAR, 6, 30, 12), datetime(YEAR, 6, 30, 23)
+        )
+    session.rollback()
+
+
+def test_rate_follows_a_change_of_main_account(session, entity, currency, eur):
+    """A Transaction saved on a USD Account and then moved to a EUR one before
+    posting takes the EUR rate, not the 1 of the USD Account."""
+    _rate(session, eur, "1.1", datetime(YEAR, 1, 1))
+    usd_bank = _account(session, entity, "USD Bank", Account.AccountType.BANK, currency)
+    eur_bank = _account(session, entity, "EUR Bank", Account.AccountType.BANK, eur)
+    revenue = _account(
+        session, entity, "Sales", Account.AccountType.OPERATING_REVENUE, currency
+    )
+    sale = CashSale(
+        narration="Test document",
+        transaction_date=datetime.now(),
+        account_id=usd_bank.id,
+        entity_id=entity.id,
+    )
+    session.add(sale)
+    session.flush()
+    item = LineItem(
+        narration="Test line",
+        account_id=revenue.id,
+        amount=Decimal(100),
+        entity_id=entity.id,
+    )
+    session.add(item)
+    session.flush()
+    sale.line_items.add(item)
+    session.commit()
+
+    sale.account_id = eur_bank.id
+    session.flush()
+    sale.post(session)
+    session.commit()
+
+    assert sale.exchange_rate == Decimal("1.1")
+    assert {ledger.local_amount for ledger in sale.ledgers} == {110}
+
+
+def test_balance_rate_follows_a_change_of_account(session, entity, currency, eur):
+    """A Balance moved between a USD and a EUR Account takes the new Account's
+    rate, both ways, unless the same save sets a rate."""
+    _rate(session, eur, "1.05", datetime(YEAR - 1, 1, 1))
+    usd_bank = _account(session, entity, "USD Bank", Account.AccountType.BANK, currency)
+    eur_bank = _account(session, entity, "EUR Bank", Account.AccountType.BANK, eur)
+    balance = Balance(
+        transaction_date=datetime(YEAR - 1, 12, 31),
+        transaction_type=Balance.BalanceTransactions.JOURNAL_ENTRY,
+        amount=Decimal(100),
+        balance_type=Balance.BalanceType.DEBIT,
+        account_id=usd_bank.id,
+        entity_id=entity.id,
+    )
+    session.add(balance)
+    session.commit()
+    assert (balance.exchange_rate, balance.local_amount) == (1, 100)
+
+    balance.account_id = eur_bank.id
+    session.commit()
+    assert (balance.exchange_rate, balance.local_amount) == (Decimal("1.05"), 105)
+
+    balance.account_id = usd_bank.id
+    session.commit()
+    assert (balance.exchange_rate, balance.local_amount) == (1, 100)
+
+    balance.account_id = eur_bank.id
+    balance.exchange_rate = Decimal("1.2")
+    session.commit()
+    assert (balance.exchange_rate, balance.local_amount) == (Decimal("1.2"), 120)
 
 def test_reports_add_amounts_in_the_reporting_currency(session, entity, currency, eur):
     """An Entity with a reporting currency is not refused for holding EUR

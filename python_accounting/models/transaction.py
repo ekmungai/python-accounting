@@ -445,11 +445,12 @@ class Transaction(IsolatingMixin, Recyclable):
 
         entity = session.get(Entity, self.entity_id)
         if entity.currency_id is None or self.currency_id == entity.currency_id:
+            # The rate is fixed at posting (to 1 here), not stored now: the main
+            # Account may still change to a foreign one before the Transaction is posted.
             if self.exchange_rate is not None and Decimal(self.exchange_rate) != 1:
                 raise InvalidExchangeRateError(
                     "a Transaction in the reporting currency has a rate of 1."
                 )
-            self.exchange_rate = Decimal(1)
         elif self.exchange_rate is not None and Decimal(self.exchange_rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")
 

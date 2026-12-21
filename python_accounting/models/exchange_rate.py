@@ -1,5 +1,5 @@
 # models/exchange_rate.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -43,10 +43,12 @@ class ExchangeRate(IsolatingMixin, Recyclable):
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the foreign Currency the rate is for."""
     valid_from: Mapped[datetime] = mapped_column()
-    """(datetime): The first date on which the rate is in force."""
+    """(datetime): The first day on which the rate is in force. The time of day is
+    dropped: the rate is in force from the start of that day."""
     valid_to: Mapped[datetime] = mapped_column(nullable=True)
-    """(`datetime`, optional): The last date on which the rate is in force. None means
-    the rate stays in force until a later rate starts."""
+    """(`datetime`, optional): The last day on which the rate is in force, all of it.
+    The time of day is dropped. None means the rate stays in force until a later rate
+    starts."""
     rate: Mapped[Decimal] = mapped_column(rate_type())
     """(Decimal): Reporting Currency units per one unit of the foreign Currency."""
 
@@ -82,13 +84,16 @@ class ExchangeRate(IsolatingMixin, Recyclable):
         if entity.currency_id is None or currency_id == entity.currency_id:
             return Decimal(1)
 
+        # Rates run over whole days, stored at midnight: a rate whose valid_to is
+        # 30 June is in force at any time on 30 June.
+        day = _start_of_day(date)
         rate = session.scalars(
             select(ExchangeRate.rate)
             .where(ExchangeRate.entity_id == entity.id)
             .where(ExchangeRate.currency_id == currency_id)
-            .where(ExchangeRate.valid_from <= date)
+            .where(ExchangeRate.valid_from <= day)
             .where(
-                or_(ExchangeRate.valid_to.is_(None), ExchangeRate.valid_to >= date)
+                or_(ExchangeRate.valid_to.is_(None), ExchangeRate.valid_to >= day)
             )
             .order_by(ExchangeRate.valid_from.desc())
             .limit(1)
@@ -125,6 +130,10 @@ class ExchangeRate(IsolatingMixin, Recyclable):
         if self.rate is None or Decimal(self.rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")
 
+        self.valid_from = _start_of_day(self.valid_from)
+        if self.valid_to is not None:
+            self.valid_to = _start_of_day(self.valid_to)
+
         if self.valid_to is not None and self.valid_to < self.valid_from:
             raise InvalidExchangeRateError("valid_to is before valid_from.")
 
@@ -155,3 +164,8 @@ class ExchangeRate(IsolatingMixin, Recyclable):
             raise OverlappingExchangeRateError(
                 currency.code if currency else self.currency_id
             )
+
+
+def _start_of_day(date: datetime) -> datetime:
+    """Midnight at the start of the date's day."""
+    return datetime(date.year, date.month, date.day)

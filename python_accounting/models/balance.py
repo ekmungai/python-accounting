@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, select
+from sqlalchemy import String, ForeignKey, Enum, inspect, select
 from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import (
     Recyclable,
@@ -148,6 +148,16 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                     balances["credits"] += balance
         return balances
 
+    def _currency_changed(self, session) -> bool:
+        """
+        Whether a saved Balance has moved to an Account in another currency without
+        this save setting its rate: its stored rate was for the old currency.
+        """
+        if self.id is None or inspect(self).attrs.exchange_rate.history.added:
+            return False
+        stored = session.scalar(select(Balance.currency_id).where(Balance.id == self.id))
+        return stored is not None and stored != self.currency_id
+
     def _convert(self, session) -> None:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Entity,
@@ -158,13 +168,18 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         )
 
         entity = session.get(Entity, self.entity_id)
+        stale = self._currency_changed(session)
         if entity.currency_id is None or self.currency_id == entity.currency_id:
-            if self.exchange_rate is not None and Decimal(self.exchange_rate) != 1:
+            if (
+                self.exchange_rate is not None
+                and Decimal(self.exchange_rate) != 1
+                and not stale
+            ):
                 raise InvalidExchangeRateError(
                     "a Balance in the reporting currency has a rate of 1."
                 )
             self.exchange_rate = Decimal(1)
-        elif self.exchange_rate is None:
+        elif self.exchange_rate is None or stale:
             self.exchange_rate = ExchangeRate.get_rate(
                 session, entity, self.currency_id, self.transaction_date
             )
