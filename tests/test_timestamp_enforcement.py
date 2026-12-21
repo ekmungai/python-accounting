@@ -252,6 +252,7 @@ def _rollover(session, entity, freeze_today):
     return running, early
 
 
+@pytest.mark.filterwarnings("ignore:Balances saved by versions up to 2.1.0")
 def test_repair_write_refreshes_updated_at(
     session, entity, currency, freeze_today
 ):

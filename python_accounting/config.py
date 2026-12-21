@@ -10,8 +10,19 @@ This module provides the configuration for python accounting. Its properties are
 `config.toml <https://github.com/ekmungai/python-accounting/blob/main/config.toml>`__ by default and 
 should be adequate for most settings, but there are a few methods for overriding the database, 
 hashing and dates configurations. The library only reads the `config` object defined here, so 
-more extensive custom configurations should change its attributes before the models and reports 
-are imported, rather than create another instance of the class.
+more extensive custom configurations should change its attributes rather than create another
+instance of the class.
+
+Configure the `config` object before importing any models or reports. Most settings are read when
+they are used, but the column types are fixed when the models are imported, so a later change to
+`amount_precision` has no effect. Set the hashing settings before posting any Transactions, as
+records verify only under the settings they were hashed with. ::
+
+    from python_accounting.config import config
+
+    config.configure_database("sqlite://")
+
+    from python_accounting.models import Entity  # import models and reports after configuring
 
 """
 import os
@@ -54,7 +65,9 @@ class Config:
     Configuration for hashing Ledger records to guard against direct database tampering.
     ::
         {
-            salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
+            salt (str): The initial value for the ledger hashing. The default,
+            'hashing salt', is a demonstration value: every deployment must
+            set its own salt, generated rather than guessable.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
             chain (str): How each Ledger record's hash takes in the one before it. 'legacy' (the
             default) uses the record whose id is one less, which can be another kind of record, so
@@ -152,7 +165,8 @@ class Config:
         Configures hashing.
 
         Args:
-            salt (str): The initial value for the ledger hashing. Defaults to 'hashing salt'.
+            salt (str): The initial value for the ledger hashing. The default is a
+            demonstration value; every deployment must set its own.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
             chain (str): 'legacy' or 'entity', see `hashing`. Defaults to 'legacy'.
 

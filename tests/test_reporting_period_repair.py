@@ -24,11 +24,15 @@ from python_accounting.utils import reporting_period_repair as repair_module
 from python_accounting.utils.reporting_period_repair import (
     CLOSED_PERIOD,
     MISSING_PERIOD,
+    REPAIR_CAVEAT,
     find,
     repair,
 )
 
 YEAR = datetime.now().year
+
+# find() warns with REPAIR_CAVEAT on every call; the caveat's own tests check it.
+pytestmark = pytest.mark.filterwarnings("ignore:Balances saved by versions up to 2.1.0")
 
 
 def _account(session, entity, currency, account_type, name):
@@ -376,3 +380,28 @@ def test_year_shift_keeps_balance_with_custom_transaction_no(
     assert custom.transaction_no == "CUSTOM-001"
     assert default.reporting_period_id == period_id
     assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
+
+
+def test_find_warns_with_the_repair_caveat(  # pylint: disable=unused-argument
+    session, entity
+):
+    """find warns that Balances saved by versions up to 2.1.0 may be missed or listed by
+    mistake, as a warning the caller can filter, not text on the application's stdout"""
+
+    with pytest.warns(UserWarning) as warned:
+        find(session)
+
+    assert [str(warning.message) for warning in warned] == [REPAIR_CAVEAT]
+    assert warned[0].filename == __file__  # points at the caller, not the library
+
+
+def test_repair_writes_nothing_to_stdout(  # pylint: disable=unused-argument
+    session, entity, capsys
+):
+    """Neither step prints: the caveat comes once, as find's warning"""
+
+    with pytest.warns(UserWarning) as warned:
+        repair(session, find(session))
+
+    assert len(warned) == 1
+    assert capsys.readouterr().out == ""
