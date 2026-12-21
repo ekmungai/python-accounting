@@ -21,11 +21,12 @@ def refuse_mixed_currencies(currencies) -> None:
     """
     Refuse to add up amounts in more than one currency (M10).
 
-    The library has no exchange-rate source and no conversion (#66), so a
-    report that added the figures together would present unlike amounts as
-    one total. Only the Accounts a report actually adds up count: an Account
-    in another currency that the report leaves out, or whose balance is
-    zero, does not block it.
+    A report that added them together would present unlike amounts as one
+    total. Only the Accounts a report actually adds up count: an Account in
+    another currency that the report leaves out, or whose balance is zero,
+    does not block it. Amounts converted to the Entity's reporting currency
+    count as that currency (#66), so the reports of an Entity with a
+    reporting currency are not refused.
 
     Args:
         currencies (set): The codes of the currencies of the amounts added up.

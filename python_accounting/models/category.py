@@ -82,7 +82,7 @@ class Category(IsolatingMixin, Recyclable):
         balances = {"total": 0, "accounts": []}
 
         for account in self.accounts:
-            account.balance = account.closing_balance(session, end_date)
+            account.balance = account.closing_balance(session, end_date, local=True)
 
             if account.balance != 0:
                 balances["total"] += account.balance

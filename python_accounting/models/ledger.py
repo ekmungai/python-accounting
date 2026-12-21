@@ -15,10 +15,10 @@ from copy import deepcopy
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, Index, select, update
+from sqlalchemy import String, ForeignKey, Enum, Index, select, update, func
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
-from python_accounting.models.base import amount_type
+from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
 
 
@@ -34,12 +34,20 @@ def _hash_input_values(source, predecessor_hash) -> list:
     `source` may be a Ledger instance or a Core row: both expose the
     same field names. The transaction date is truncated to seconds
     and the amount is rounded to 4 places, exactly as the entity
-    chain in #45 hashes them: the input is unchanged from #45, so
-    every stored hash keeps verifying. This one list is the hash
-    input for `get_hash` and for the tail rehash, so the two can never
-    drift apart.
+    chain in #45 hashes them. This one list is the hash input for
+    `get_hash` and for the tail rehash, so the two can never drift
+    apart.
+
+    The rate and the amount in the reporting currency are appended
+    when the row was converted, that is unless the rate is 1 and the
+    local amount equals the amount. A row in the reporting currency
+    therefore hashes exactly as before #66, so every stored hash keeps
+    verifying with no rehash, while a converted row commits to its
+    rate and local amount. Changing either on a converted row, or
+    making a converted row look unconverted, changes the number of
+    values hashed and so the hash.
     """
-    return [
+    values = [
         source.transaction_date.replace(microsecond=0),
         source.entry_type,
         round(Decimal(source.amount), 4).normalize(),
@@ -52,6 +60,17 @@ def _hash_input_values(source, predecessor_hash) -> list:
         source.line_item_id,
         source.tax_id,
     ]
+    rate = Decimal(1) if source.rate is None else Decimal(source.rate)
+    amount = round(Decimal(source.amount), 4)
+    local_amount = (
+        amount if source.local_amount is None else round(Decimal(source.local_amount), 4)
+    )
+    if rate != 1 or local_amount != amount:
+        values += [
+            round(rate, RATE_SCALE).normalize(),
+            local_amount.normalize(),
+        ]
+    return values
 
 
 def _digest_hash(algorithm, values) -> str:
@@ -80,7 +99,17 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     entry_type: Mapped[StrEnum] = mapped_column(Enum(Balance.BalanceType))
     """(BalanceType): The side of the double entry to which the Ledger is posted."""
     amount: Mapped[Decimal] = mapped_column(amount_type())
-    """(Decimal): The amount posted to the Ledger by the entry."""
+    """(Decimal): The amount posted to the Ledger by the entry, in the Ledger's Currency."""
+    rate: Mapped[Decimal] = mapped_column(rate_type(), default=1, server_default="1")
+    """(Decimal): The exchange rate of the Transaction when it was posted: reporting
+    Currency units per one unit of the Ledger's Currency."""
+    local_amount: Mapped[Decimal] = mapped_column(
+        amount_type(),
+        default=lambda context: context.get_current_parameters()["amount"],
+    )
+    """(Decimal): The amount in the Entity's reporting Currency: the amount times the rate,
+    rounded to 4 places. Reports add these. Defaults to the amount, as the rate defaults
+    to 1."""
     hash: Mapped[str] = mapped_column(String(500), nullable=True)
     """(str): The encoded contents of the Ledger entry.
 
@@ -139,6 +168,38 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
          {self.amount}"""
 
     @staticmethod
+    def amount_sum(local: bool = False):
+        """
+        The sum of Ledger amounts, as a query column labelled amount.
+
+        Args:
+            local (bool): Whether to add the amounts in the Entity's reporting Currency
+                instead of the amounts in each Ledger's Currency. Defaults to False.
+
+        Returns:
+            Label: The sum column.
+        """
+        return func.sum(  # pylint: disable=not-callable
+            Ledger.local_amount if local else Ledger.amount
+        ).label("amount")
+
+    @staticmethod
+    def _set_amount(ledger, amount, transaction: Transaction) -> None:
+        """Set the amount of a Ledger, and its rate and amount in the reporting Currency.
+
+        Both sides of a double entry get the same amount, so they get the same local
+        amount and the entry balances in the reporting Currency too.
+        """
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
+
+        rate = Decimal(1 if transaction.exchange_rate is None else transaction.exchange_rate)
+        ledger.amount = amount
+        ledger.rate = rate
+        ledger.local_amount = money_quantize(Decimal(amount) * rate)
+
+    @staticmethod
     def _allocate_amount(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         session, post, amount, posts, folios, transaction, entry_type
     ) -> None:
@@ -159,11 +220,11 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         )
 
         if folio_amount > amount:
-            ledger.amount = amount
+            Ledger._set_amount(ledger, amount, transaction)
             folios[0][1] -= amount
             amount = 0
         else:
-            ledger.amount = folio_amount
+            Ledger._set_amount(ledger, folio_amount, transaction)
             amount -= folio_amount
             folios.pop(0)
 
@@ -252,7 +313,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 tax_post, tax_folio = deepcopy(post), deepcopy(folio)
                 # The same quantized per-line tax the Transaction.tax summary
                 # reports, so the summary and the stored ledgers agree.
-                tax_post.amount = tax_folio.amount = tax_by_line[id(line_item)]
+                Ledger._set_amount(tax_post, tax_by_line[id(line_item)], transaction)
+                Ledger._set_amount(tax_folio, tax_by_line[id(line_item)], transaction)
                 tax_post.post_account_id = tax_folio.folio_account_id = (
                     line_item.account_id
                     if line_item.tax_inclusive
@@ -269,7 +331,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 session.flush()
 
             post.tax_id = folio.tax_id = line_item.tax_id
-            post.amount = folio.amount = amount
+            Ledger._set_amount(post, amount, transaction)
+            Ledger._set_amount(folio, amount, transaction)
 
             post.post_account_id = folio.folio_account_id = transaction.account_id
             post.folio_account_id = folio.post_account_id = line_item.account_id
@@ -341,13 +404,15 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     ) -> str:
         """Calculate the hash of the Ledger.
 
-        The hash input is the one the entity chain in #45 introduced
-        and is unchanged here: the transaction date truncated to
+        The hash input is the one the entity chain in #45 introduced,
+        extended for #66: the transaction date truncated to
         seconds, the entry type, the amount rounded to 4 places, the
         predecessor's hash (or the configured salt for the first
         Ledger of an Entity), and the entity, transaction, currency,
-        post, folio, line item, and tax ids. Existing rows keep
-        verifying with no migration and no rehash.
+        post, folio, line item, and tax ids, then, for a row
+        converted from a foreign Currency, its rate and local amount
+        (see `_hash_input_values`). Existing rows keep verifying with
+        no migration and no rehash.
 
         Args:
             connection (Connection): The database connection of the accounting session
@@ -439,6 +504,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 Ledger.folio_account_id,
                 Ledger.line_item_id,
                 Ledger.tax_id,
+                Ledger.rate,
+                Ledger.local_amount,
             )
             .where(Ledger.entity_id == entity_id)
             .where(Ledger.id >= start_id)

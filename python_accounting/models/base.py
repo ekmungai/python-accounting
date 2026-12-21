@@ -103,6 +103,24 @@ def amount_type() -> DECIMAL:
 
 
 # pylint: disable=too-few-public-methods
+RATE_SCALE = 10
+"""(int): The decimal places of exchange rates.
+
+Kept apart from the 4 places of amounts: a rate such as 0.0000578 (IDR to EUR) rounded to 4
+places would be 0.0001, 73% too high, and smaller rates would round to 0.
+"""
+
+
+def rate_type() -> DECIMAL:
+    """
+    The column type of exchange rates: 20 digits, 10 of them decimals.
+
+    Returns:
+        DECIMAL: The column type.
+    """
+    return DECIMAL(precision=20, scale=RATE_SCALE)
+
+
 class Base(DeclarativeBase):
     """The accounting model base class"""
 
