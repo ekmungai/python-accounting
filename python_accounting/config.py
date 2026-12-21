@@ -10,20 +10,19 @@ This module provides the configuration for python accounting. Its properties are
 `config.toml <https://github.com/ekmungai/python-accounting/blob/main/config.toml>`__ by default and 
 should be adequate for most settings, but there are a few methods for overriding the database, 
 hashing and dates configurations. The library only reads the `config` object defined here, so 
-more extensive custom configurations should change its attributes before the models and reports 
-are imported, rather than create another instance of the class.
+more extensive custom configurations should change its attributes rather than create another
+instance of the class.
 
-Import order matters: configure the `config` object before importing any models or reports. The
-library reads the single `config` object defined in `python_accounting/config.py` and has no reload
-or late-binding mechanism, so importing a model or a report first silently applies the defaults.
+Configure the `config` object before importing any models or reports. Most settings are read when
+they are used, but the column types are fixed when the models are imported, so a later change to
+`amount_precision` has no effect. Set the hashing settings before posting any Transactions, as
+records verify only under the settings they were hashed with. ::
 
-```python
-from python_accounting.config import config
+    from python_accounting.config import config
 
-config.configure_database("sqlite://")
+    config.configure_database("sqlite://")
 
-from python_accounting.models import Entity  # import models and reports only after configuring
-```
+    from python_accounting.models import Entity  # import models and reports after configuring
 
 """
 import os

@@ -24,6 +24,7 @@ than the time the Balance was saved, so the findings need reviewing before they 
 applied.
 
 """
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from sqlalchemy import delete, select, update
@@ -34,11 +35,11 @@ CLOSED_PERIOD = "Reporting Period is closed"
 MISSING_PERIOD = "Reporting Period does not exist"
 """(str): Why a finding cannot be repaired: it has no period to move to."""
 REPAIR_CAVEAT = (
-    "Note: Balances created before the PR #43 fix may be missed or listed by mistake, "
-    "because they were matched on created_at, which held the time the application "
-    "started rather than the time they were saved."
+    "Balances saved by versions up to 2.1.0 may be missed or listed by mistake, "
+    "because they are matched on created_at, which held the time the application "
+    "started rather than the time they were saved. Review the findings before repairing."
 )
-"""(str): Limitation of the repair data, printed whenever the tool runs."""
+"""(str): Limitation of the findings, given as a warning by `find`."""
 
 
 @dataclass
@@ -100,8 +101,11 @@ def find(session) -> Findings:
 
     Returns:
         Findings: The Reporting Periods and Balances that need repairing.
+
+    Warns:
+        UserWarning: `REPAIR_CAVEAT`, as the Balances found may be incomplete.
     """
-    print(REPAIR_CAVEAT)
+    warnings.warn(REPAIR_CAVEAT, stacklevel=2)
     entity = session.entity
     findings = Findings()
 
@@ -224,7 +228,6 @@ def repair(session, findings: Findings) -> int:
     Returns:
         int: The number of findings repaired.
     """
-    print(REPAIR_CAVEAT)
     balances = [f for f in findings.balances if f.blocked is None]
     periods = [f for f in findings.periods if f.blocked is None]
 

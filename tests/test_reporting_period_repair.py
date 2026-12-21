@@ -31,6 +31,9 @@ from python_accounting.utils.reporting_period_repair import (
 
 YEAR = datetime.now().year
 
+# find() warns with REPAIR_CAVEAT on every call; the caveat's own tests check it.
+pytestmark = pytest.mark.filterwarnings("ignore:Balances saved by versions up to 2.1.0")
+
 
 def _account(session, entity, currency, account_type, name):
     account = Account(
@@ -379,21 +382,26 @@ def test_year_shift_keeps_balance_with_custom_transaction_no(
     assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
 
 
-def test_find_prints_the_repair_caveat(  # pylint: disable=unused-argument
+def test_find_warns_with_the_repair_caveat(  # pylint: disable=unused-argument
+    session, entity
+):
+    """find warns that Balances saved by versions up to 2.1.0 may be missed or listed by
+    mistake, as a warning the caller can filter, not text on the application's stdout"""
+
+    with pytest.warns(UserWarning) as warned:
+        find(session)
+
+    assert [str(warning.message) for warning in warned] == [REPAIR_CAVEAT]
+    assert warned[0].filename == __file__  # points at the caller, not the library
+
+
+def test_repair_writes_nothing_to_stdout(  # pylint: disable=unused-argument
     session, entity, capsys
 ):
-    """The find step states that pre-PR #43 Balances may be missed or listed by mistake"""
+    """Neither step prints: the caveat comes once, as find's warning"""
 
-    find(session)
+    with pytest.warns(UserWarning) as warned:
+        repair(session, find(session))
 
-    assert REPAIR_CAVEAT in capsys.readouterr().out
-
-
-def test_repair_prints_the_repair_caveat(  # pylint: disable=unused-argument
-    session, entity, capsys
-):
-    """The repair step states the same limitation before it applies anything"""
-
-    repair(session, find(session))
-
-    assert REPAIR_CAVEAT in capsys.readouterr().out
+    assert len(warned) == 1
+    assert capsys.readouterr().out == ""
