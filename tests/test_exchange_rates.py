@@ -123,6 +123,11 @@ def test_rate_in_force_on_a_date(session, entity, currency, eur):
     assert "EUR" in str(error.value)
 
 
+
+def test_table_name():
+    """Exchange Rates are stored in exchange_rate, like line_item and reporting_period."""
+    assert ExchangeRate.__table__.name == "exchange_rate"
+
 def test_rate_validation(session, currency, eur):
     """Rates must be positive, end after they start, be for a foreign currency
     and not overlap another rate for the same currency."""

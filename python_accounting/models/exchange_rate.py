@@ -36,6 +36,7 @@ class ExchangeRate(IsolatingMixin, Recyclable):
     later does not change anything already posted.
     """
 
+    __tablename__ = "exchange_rate"
     __mapper_args__ = {"polymorphic_identity": "ExchangeRate"}
 
     id: Mapped[int] = mapped_column(ForeignKey("recyclable.id"), primary_key=True)
