@@ -13,8 +13,8 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, select
-from python_accounting.models.base import amount_type
+from sqlalchemy import String, ForeignKey, Enum, inspect, select
+from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import (
     Recyclable,
     Account,
@@ -27,6 +27,7 @@ from python_accounting.exceptions import (
     InvalidBalanceTransactionError,
     NegativeValueError,
     InvalidBalanceDateError,
+    InvalidExchangeRateError,
 )
 from python_accounting.mixins import IsolatingMixin, ClearingMixin
 
@@ -62,7 +63,19 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
     transaction_type: Mapped[StrEnum] = mapped_column(Enum(BalanceTransactions))
     """(TransactionType): The Transaction type of the Balance Transaction."""
     amount: Mapped[Decimal] = mapped_column(amount_type())
-    """(Decimal): The amount outstanding on the Balance Transaction."""
+    """(Decimal): The amount outstanding on the Balance Transaction, in its Currency."""
+    exchange_rate: Mapped[Decimal] = mapped_column(rate_type())
+    """
+    (`Decimal`, optional): Reporting Currency units per one unit of the Balance's Currency.
+    1 for a Balance in the Entity's reporting Currency. Otherwise, when it is not set, the
+    Exchange Rate in force on the Balance's transaction date. A foreign Balance of a monetary
+    Account should carry the rate it was last measured at, usually the closing rate of the
+    previous period, so set it when that differs.
+    """
+    local_amount: Mapped[Decimal] = mapped_column(amount_type())
+    """(Decimal): The amount in the Entity's reporting Currency: the amount times
+    the exchange rate, rounded to 4 places. Recomputed from the amount whenever the Balance
+    is saved, so saving it again never converts it twice."""
     balance_type: Mapped[StrEnum] = mapped_column(Enum(BalanceType))
     """(BalanceType): The side of the double entry to post the Balance amount."""
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
@@ -126,7 +139,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         for account in session.scalars(
             select(Account).filter(Account.entity_id == session.entity.id)
         ).all():
-            balance = account.opening_balance(session, year)
+            balance = account.opening_balance(session, year, local=True)
             if balance != 0:
                 balances["accounts"].append(account)
                 if balance > 0:
@@ -134,6 +147,48 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                 else:
                     balances["credits"] += balance
         return balances
+
+    def _currency_changed(self, session) -> bool:
+        """
+        Whether a saved Balance has moved to an Account in another currency without
+        this save setting its rate: its stored rate was for the old currency.
+        """
+        if self.id is None or inspect(self).attrs.exchange_rate.history.added:
+            return False
+        stored = session.scalar(select(Balance.currency_id).where(Balance.id == self.id))
+        return stored is not None and stored != self.currency_id
+
+    def _convert(self, session) -> None:
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+            ExchangeRate,
+        )
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
+
+        entity = session.get(Entity, self.entity_id)
+        stale = self._currency_changed(session)
+        if entity.currency_id is None or self.currency_id == entity.currency_id:
+            if (
+                self.exchange_rate is not None
+                and Decimal(self.exchange_rate) != 1
+                and not stale
+            ):
+                raise InvalidExchangeRateError(
+                    "a Balance in the reporting currency has a rate of 1."
+                )
+            self.exchange_rate = Decimal(1)
+        elif self.exchange_rate is None or stale:
+            self.exchange_rate = ExchangeRate.get_rate(
+                session, entity, self.currency_id, self.transaction_date
+            )
+        elif Decimal(self.exchange_rate) <= 0:
+            raise InvalidExchangeRateError("the rate must be greater than 0.")
+        if self.amount is not None:
+            self.local_amount = money_quantize(
+                Decimal(self.amount) * Decimal(self.exchange_rate)
+            )
 
     def validate(self, session) -> None:
         # pylint: disable=line-too-long
@@ -166,6 +221,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         account = session.get(Account, self.account_id)
         self.currency_id = account.currency_id
+        self._convert(session)
 
         if not self.transaction_no:
             currency = session.get(Currency, self.currency_id)

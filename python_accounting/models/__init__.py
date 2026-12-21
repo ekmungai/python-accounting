@@ -16,6 +16,7 @@ from .user import User
 from .recycled import Recycled
 from .reporting_period import ReportingPeriod
 from .entity import Entity
+from .exchange_rate import ExchangeRate
 from .account import Account
 from .category import Category
 from .line_item import LineItem

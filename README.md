@@ -476,6 +476,42 @@ Ending Cash Balance                   30.0000
 Cashbook Balance                      30.0000
                               ===============
 ```
+
+### Foreign currencies
+
+An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
+
+A rate is the number of reporting currency units that one unit of the foreign currency is worth. The amount in the reporting currency is the foreign amount times the rate. Rates keep 10 decimal places.
+
+```python
+from decimal import Decimal
+from python_accounting.models import Currency, ExchangeRate
+
+eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+session.add(eur)
+session.flush()
+
+# 1 EUR = 1.08 USD from 1 January, until a later rate starts
+session.add(
+    ExchangeRate(
+        currency_id=eur.id,
+        rate=Decimal("1.08"),
+        valid_from=datetime(2024, 1, 1),
+        valid_to=None,
+        entity_id=entity.id,
+    )
+)
+session.commit()
+```
+
+- **One rate per currency at a time.** Two rates for the same currency can't be in force on the same date: close the old one with `valid_to` first. A rate for the reporting currency is refused, because it is always 1.
+- **The rate is fixed at posting.** A Transaction's currency is its main Account's currency. When the Transaction is posted, it takes the rate in force on its date, unless `exchange_rate` was set on it. It keeps a copy of that rate, so later changes to the rate table don't change it. With no rate in force, posting raises `MissingExchangeRateError`.
+- **Allowed Accounts.** A Transaction's Line Item and tax Accounts must be in its currency or in the reporting currency. Otherwise `TransactionCurrencyError` is raised.
+- **What each Ledger row keeps.** Each row keeps its amount in the Transaction's currency, the rate, and `local_amount`, the amount in the reporting currency rounded to 4 places. The hash of a converted row covers its rate and `local_amount`.
+- **Opening Balances.** They work the same way. A foreign Balance takes the rate in force on its date unless `exchange_rate` is set. A monetary Balance carried forward should carry the closing rate of the previous period.
+- **Account balances.** `opening_balance`, `balance_movement`, `closing_balance` and `statement` give an Account's balance in its own currency by default. With `local=True` they give it in the reporting currency.
+- **Reports.** The financial statements and the ageing schedule add amounts in the reporting currency. An Entity with no reporting currency converts nothing and works as before.
+
 ## Configuration
 
 The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
@@ -532,6 +568,40 @@ from python_accounting.config import config
 config.database["amount_precision"] = 28
 
 from python_accounting.models import Base  # import the models after setting it
+```
+
+Exchange rates (#66) add columns to existing tables. `create_all` creates the new `exchange_rate` table but does not alter tables that already exist, so add the columns yourself. Give `local_amount` the same precision as your `amount` columns. Hashes are unchanged: a row whose rate is 1 and whose `local_amount` equals its `amount` hashes exactly as before.
+
+```sql
+-- PostgreSQL
+ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
+ALTER TABLE ledger ADD COLUMN rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
+ALTER TABLE ledger ADD COLUMN local_amount DECIMAL(19, 4);
+UPDATE ledger SET local_amount = amount;
+ALTER TABLE ledger ALTER COLUMN local_amount SET NOT NULL;
+ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
+ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
+UPDATE balance SET local_amount = amount;
+ALTER TABLE balance ALTER COLUMN local_amount SET NOT NULL;
+
+-- MySQL and MariaDB
+ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
+ALTER TABLE ledger ADD COLUMN rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
+ALTER TABLE ledger ADD COLUMN local_amount DECIMAL(19, 4);
+UPDATE ledger SET local_amount = amount;
+ALTER TABLE ledger MODIFY local_amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
+ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
+UPDATE balance SET local_amount = amount;
+ALTER TABLE balance MODIFY local_amount DECIMAL(19, 4) NOT NULL;
+```
+
+Rows posted before exchange rates existed were never converted. After the update above, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:
+
+```sql
+SELECT ledger.id, ledger.transaction_id
+FROM ledger JOIN entity ON entity.id = ledger.entity_id
+WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.

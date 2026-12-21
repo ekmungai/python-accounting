@@ -82,7 +82,9 @@ class AgingSchedule:
             .all()
         ]:
             if transactions:
-                currencies.add(account.currency.code)
+                # #66: the brackets add outstanding amounts in the
+                # reporting currency, when the Entity has one.
+                currencies.add(account.balance_currency_code(local=True))
                 account.balances = {k: 0 for k, v in self.brackets.items()}
                 self._allocate_balances(transactions, account)
                 self.accounts.append(account)
@@ -100,5 +102,8 @@ class AgingSchedule:
                 for bracket, max_age in self.brackets.items()
                 if transaction.age <= max_age
             ][0]
-            self.balances[bracket] += transaction.uncleared_amount
+            # #66: in the reporting currency, so accounts in different
+            # currencies can be added together. The account's own
+            # brackets stay in its currency.
+            self.balances[bracket] += transaction.local_uncleared_amount
             account.balances[bracket] += transaction.uncleared_amount
