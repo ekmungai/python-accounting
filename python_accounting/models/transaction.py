@@ -87,7 +87,10 @@ class Transaction(IsolatingMixin, Recyclable):
     can have Line Items on both sides of the double entry.
     """
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
-    """(int): The id of the Currency associated with the Transaction."""
+    """(int): The id of the Currency associated with the Transaction: its main Account's
+    Currency, or, for a Journal Entry, the Entity's reporting Currency if it is set to it,
+    which changes only the reporting Currency balance of its main Account. Its Line Items
+    must then be on Accounts in the reporting Currency."""
     exchange_rate: Mapped[Decimal] = mapped_column(rate_type(), nullable=True)
     """
     (`Decimal`, optional): Reporting Currency units per one unit of the Transaction's
@@ -407,7 +410,8 @@ class Transaction(IsolatingMixin, Recyclable):
             session,
             self.transaction_date,
         )
-        self.currency_id = account.currency_id
+        if not self._in_reporting_currency(session):
+            self.currency_id = account.currency_id
         self._check_exchange_rate(session)
 
         if reporting_period.status == ReportingPeriod.Status.CLOSED:
@@ -437,6 +441,23 @@ class Transaction(IsolatingMixin, Recyclable):
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
         self._check_currencies(session)
+
+    def _in_reporting_currency(self, session) -> bool:
+        """Whether this is a Journal Entry set in the reporting Currency.
+
+        A Transaction is in its main Account's Currency, except a Journal Entry given
+        the Entity's reporting Currency: it changes only the reporting Currency balance
+        of its main Account, as an exchange difference does, whatever that Account's own
+        Currency. Its Line Items must be on Accounts in the reporting Currency.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
+
+        if self.transaction_type != Transaction.TransactionType.JOURNAL_ENTRY:
+            return False
+        reporting = session.get(Entity, self.entity_id).currency_id
+        return reporting is not None and self.currency_id == reporting
 
     def _check_exchange_rate(self, session) -> None:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel

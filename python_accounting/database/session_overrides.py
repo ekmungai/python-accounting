@@ -12,10 +12,11 @@ accounting specific behavior. It also provides custom methods specific to accoun
 """
 
 from datetime import datetime, timezone
-from sqlalchemy import select, update
+from sqlalchemy import select, update, inspect
 from sqlalchemy.orm import Mapped
 
 from python_accounting.models import Recycled, Entity, Assignment, Ledger
+from python_accounting.models.assignment import PENDING_EXCHANGE_DIFFERENCES
 from python_accounting.exceptions import SessionEntityError
 
 
@@ -41,6 +42,33 @@ class SessionOverridesMixin:
             select(model).where(model.id == primary_key).execution_options(**kwargs)
         )
 
+    def flush(self, objects=None) -> None:
+        """Flushes the session, then posts the exchange differences of the Assignments saved.
+
+        An Assignment is validated while the session flushes, and posting its exchange
+        difference takes flushes of its own, which SQLAlchemy does not allow inside a
+        flush. So validation queues the Assignment, and its difference is posted here once
+        the flush that saved it is over, in the same database transaction. A failure
+        leaves both for the caller to roll back. Posting flushes again; Assignments saved
+        by those flushes are posted by the same loop.
+
+        Args:
+            objects: Passed on to the sqlalchemy flush.
+        """
+        super().flush(objects)
+        if self.info.get("posting_exchange_differences"):
+            return
+        self.info["posting_exchange_differences"] = True
+        try:
+            while self.info.get(PENDING_EXCHANGE_DIFFERENCES):
+                pending = self.info.pop(PENDING_EXCHANGE_DIFFERENCES)
+                for assignment in pending:
+                    # Skip an Assignment queued by a flush that then failed.
+                    if inspect(assignment).persistent:
+                        assignment.post_exchange_difference(self)
+        finally:
+            self.info["posting_exchange_differences"] = False
+
     def delete(self, instance) -> bool:
         """Overrides the sqlalchemy delete method to enable model recycling.
 
@@ -58,6 +86,7 @@ class SessionOverridesMixin:
         """
 
         if isinstance(instance, Assignment):
+            instance.validate_delete(self)
             return self.erase(instance)
 
         if hasattr(instance, "validate_delete"):

@@ -47,6 +47,14 @@ class Entity(Recyclable):
     """(str): The language format to be used to represent amounts. Defaults to en_GB."""
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"), nullable=True)
     """(`int`, optional): The id of the Reporting Currency of the Entity."""
+    exchange_differences_account_id: Mapped[int] = mapped_column(
+        ForeignKey("account.id", use_alter=True), nullable=True
+    )
+    """
+    (`int`, optional): The id of the Account exchange differences are posted to: a Non
+    Operating Revenue Account in the reporting Currency. Needed once an Assignment clears a
+    foreign Transaction or Balance at a different rate.
+    """
     reporting_period_id: Mapped[int] = mapped_column(
         ForeignKey("reporting_period.id"), nullable=True
     )

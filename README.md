@@ -511,6 +511,30 @@ session.commit()
 - **Opening Balances.** They work the same way. A foreign Balance takes the rate in force on its date unless `exchange_rate` is set. A monetary Balance carried forward should carry the closing rate of the previous period.
 - **Account balances.** `opening_balance`, `balance_movement`, `closing_balance` and `statement` give an Account's balance in its own currency by default. With `local=True` they give it in the reporting currency.
 - **Reports.** The financial statements and the ageing schedule add amounts in the reporting currency. An Entity with no reporting currency converts nothing and works as before.
+- **Exchange differences on settlement.** When an Assignment clears a foreign invoice, bill or Balance with a payment at a different rate, the library posts the difference for you (IAS 21.28 and ASC 830-20-35-1).
+  - It is posted when the Assignment is saved, as a Journal Entry in the reporting currency dated on the Assignment date. `assignment.exchange_difference_id` links it. The date must be in an open Reporting Period and not at its exact start, otherwise the Assignment is refused with `ExchangeDifferenceDateError`.
+  - Each side is valued at its own rate, except on the Assignment that uses up the invoice or the payment: it takes what is left of that side's posted amount in the reporting currency. Once both are used up, the control Account is cleared in the reporting currency to the last decimal place.
+  - The Journal Entry moves the difference between the control Account and the Entity's `exchange_differences_account_id`, which must be a Non Operating Revenue Account in the reporting currency. A credit balance on it is a gain, a debit balance a loss.
+  - An Assignment whose difference has been posted can be neither changed nor deleted.
+- **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
+
+```python
+entity.exchange_differences_account_id = exchange_differences.id
+session.commit()
+
+# A EUR 100 invoice at 1.10 received at 1.20: the Assignment posts a USD 10 gain.
+session.add(
+    Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        amount=100,
+        entity_id=entity.id,
+    )
+)
+session.commit()
+```
 
 ## Configuration
 
@@ -580,7 +604,7 @@ config.database["amount_precision"] = 28
 from python_accounting.models import Base  # import the models after setting it
 ```
 
-Exchange rates (#66) add columns to existing tables. `create_all` creates the new `exchange_rate` table but does not alter tables that already exist, so add the columns yourself. Give `local_amount` the same precision as your `amount` columns. Hashes are unchanged: a row whose rate is 1 and whose `local_amount` equals its `amount` hashes exactly as before.
+Exchange rates (#66) and exchange differences add columns to existing tables. `create_all` creates the new `exchange_rate` table but does not alter tables that already exist, so add the columns yourself. Give `local_amount` the same precision as your `amount` columns. Hashes are unchanged: a row whose rate is 1 and whose `local_amount` equals its `amount` hashes exactly as before.
 
 ```sql
 -- PostgreSQL
@@ -593,6 +617,8 @@ ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
 ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
 UPDATE balance SET local_amount = amount;
 ALTER TABLE balance ALTER COLUMN local_amount SET NOT NULL;
+ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER REFERENCES account(id);
+ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER REFERENCES transaction(id);
 
 -- MySQL and MariaDB
 ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
@@ -604,6 +630,10 @@ ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
 ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
 UPDATE balance SET local_amount = amount;
 ALTER TABLE balance MODIFY local_amount DECIMAL(19, 4) NOT NULL;
+ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER,
+  ADD FOREIGN KEY (exchange_differences_account_id) REFERENCES account(id);
+ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER,
+  ADD FOREIGN KEY (exchange_difference_id) REFERENCES transaction(id);
 ```
 
 Rows posted before exchange rates existed were never converted. After the update above, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:

@@ -556,3 +556,79 @@ class TransactionCurrencyError(AccountingExeption):
             f"Transaction, which allows Accounts in {' or '.join(allowed)} only."
         )
         super().__init__()
+
+
+class MissingExchangeDifferencesAccountError(AccountingExeption):
+    """
+    An exchange difference has to be posted, but the Entity has no account for it.
+
+    Args:
+        entity (str): The name of the Entity.
+    """
+
+    def __init__(self, entity) -> None:
+        self.message = (
+            f"{entity} has no exchange differences Account. Set "
+            "exchange_differences_account_id on the Entity to a Non Operating "
+            "Revenue Account in its reporting currency."
+        )
+        super().__init__()
+
+
+class InvalidExchangeDifferencesAccountError(AccountingExeption):
+    """
+    The Entity's exchange differences Account cannot take exchange differences.
+
+    Args:
+        reason (str): Why the Account cannot be used.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid exchange differences Account: {reason}"
+        super().__init__()
+
+
+class InvalidAssignmentCurrencyError(AccountingExeption):
+    """
+    A Transaction in a currency other than its Account's cannot be assigned or cleared.
+
+    Such a Transaction, an exchange difference for example, changes only the Account's
+    balance in the reporting currency, so there is nothing in the Account's currency for an
+    Assignment to match.
+    """
+
+    def __init__(self) -> None:
+        self.message = (
+            "Only Transactions in their Account's currency can be assigned or cleared."
+        )
+        super().__init__()
+
+
+class PostedExchangeDifferenceError(AccountingExeption):
+    """
+    An Assignment whose exchange difference has been posted cannot be changed or deleted.
+    """
+
+    def __init__(self) -> None:
+        self.message = (
+            "The exchange difference of this Assignment has been posted, so the "
+            "Assignment cannot be changed or deleted."
+        )
+        super().__init__()
+
+
+class ExchangeDifferenceDateError(AccountingExeption):
+    """
+    An Assignment's exchange difference cannot be posted on the Assignment's date.
+
+    Args:
+        date (datetime): The Assignment date.
+        reason (str): Why a Journal Entry cannot be recorded on it.
+    """
+
+    def __init__(self, date, reason) -> None:
+        self.message = (
+            f"The exchange difference of this Assignment cannot be posted on {date}, "
+            f"because {reason}. Date the Assignment in an open Reporting Period."
+        )
+        super().__init__()
