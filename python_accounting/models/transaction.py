@@ -34,8 +34,10 @@ from python_accounting.exceptions import (
     MissingLineItemError,
     PostedTransactionError,
     InvalidTransactionTypeError,
+    InvalidExchangeRateError,
+    TransactionCurrencyError,
 )
-from python_accounting.models.base import amount_type
+from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import Recyclable, Account, ReportingPeriod, LineItem
 
 
@@ -86,6 +88,14 @@ class Transaction(IsolatingMixin, Recyclable):
     """
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the Currency associated with the Transaction."""
+    exchange_rate: Mapped[Decimal] = mapped_column(rate_type(), nullable=True)
+    """
+    (`Decimal`, optional): Reporting Currency units per one unit of the Transaction's
+    Currency. 1 when the Transaction is in the Entity's reporting Currency. Otherwise, when
+    it is not set, it is the Exchange Rate in force on the Transaction date, fixed when the
+    Transaction is posted. It is copied, so later changes to the Exchange Rates do not
+    change a posted Transaction.
+    """
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
     """(int): The id of the Account model to which Transaction amounts are to be posted."""
 
@@ -310,6 +320,8 @@ class Transaction(IsolatingMixin, Recyclable):
             None
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+            ExchangeRate,
             Ledger,
         )
 
@@ -317,9 +329,18 @@ class Transaction(IsolatingMixin, Recyclable):
             raise MissingLineItemError
 
         session.flush()
+        self._check_currencies(session)
+        if self.exchange_rate is None:
+            self.exchange_rate = ExchangeRate.get_rate(
+                session,
+                session.get(Entity, self.entity_id),
+                self.currency_id,
+                self.transaction_date,
+            )
+            session.flush()
         Ledger.post(session, self)
 
-    def contribution(self, session, account: Account) -> Decimal:
+    def contribution(self, session, account: Account, local: bool = False) -> Decimal:
         """
         Gets the amount contributed by the account to the transaction total.
 
@@ -327,6 +348,8 @@ class Transaction(IsolatingMixin, Recyclable):
             session (Session): The accounting session to which the Reporting Period
                  belongs.
             account (Account): The Account who's contribution is to be found.
+            local (bool): Whether to give the amount in the Entity's reporting Currency
+                instead of the Transaction's Currency. Defaults to False.
 
         Returns:
             Decimal: The amount posted to the Account by the Transaction.
@@ -337,14 +360,13 @@ class Transaction(IsolatingMixin, Recyclable):
         )
 
         query = (
-            session.query(
-                func.sum(Ledger.amount).label("amount")  # pylint: disable=not-callable
-            )
+            session.query(Ledger.amount_sum(local))
             .filter(Ledger.entity_id == self.entity_id)
             .filter(Ledger.transaction_id == self.id)
-            .filter(Ledger.currency_id == self.currency_id)
             .filter(Ledger.post_account_id == account.id)
         )
+        if not local:
+            query = query.filter(Ledger.currency_id == self.currency_id)
         return (
             query.filter(Ledger.entry_type == Balance.BalanceType.DEBIT).scalar()
             or 0
@@ -386,6 +408,7 @@ class Transaction(IsolatingMixin, Recyclable):
             self.transaction_date,
         )
         self.currency_id = account.currency_id
+        self._check_exchange_rate(session)
 
         if reporting_period.status == ReportingPeriod.Status.CLOSED:
             raise ClosedReportingPeriodError(reporting_period)
@@ -413,6 +436,53 @@ class Transaction(IsolatingMixin, Recyclable):
         for line_item in self.line_items:
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
+        self._check_currencies(session)
+
+    def _check_exchange_rate(self, session) -> None:
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
+
+        entity = session.get(Entity, self.entity_id)
+        if entity.currency_id is None or self.currency_id == entity.currency_id:
+            # The rate is fixed at posting (to 1 here), not stored now: the main
+            # Account may still change to a foreign one before the Transaction is posted.
+            if self.exchange_rate is not None and Decimal(self.exchange_rate) != 1:
+                raise InvalidExchangeRateError(
+                    "a Transaction in the reporting currency has a rate of 1."
+                )
+        elif self.exchange_rate is not None and Decimal(self.exchange_rate) <= 0:
+            raise InvalidExchangeRateError("the rate must be greater than 0.")
+
+    def _check_currencies(self, session) -> None:
+        """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.
+
+        An Account's balance in its own Currency adds the Ledger amounts posted in that
+        Currency, and its balance in the reporting Currency adds every Ledger's amount in
+        the reporting Currency. An Account in a third Currency would get amounts that count
+        towards neither, so it is refused. Entities with no reporting Currency are not
+        checked, as before.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Currency,
+            Entity,
+        )
+
+        entity = session.get(Entity, self.entity_id)
+        if entity.currency_id is None:
+            return
+        allowed = {self.currency_id, entity.currency_id}
+        for line_item in self.line_items:
+            accounts = [session.get(Account, line_item.account_id)]
+            if line_item.tax_id:
+                accounts.append(session.get(Account, line_item.tax.account_id))
+            for account in accounts:
+                if account is not None and account.currency_id not in allowed:
+                    raise TransactionCurrencyError(
+                        account.name,
+                        session.get(Currency, account.currency_id).code,
+                        sorted(session.get(Currency, c).code for c in allowed),
+                    )
 
     def validate_delete(self, _) -> None:
         """

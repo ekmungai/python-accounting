@@ -54,6 +54,20 @@
   sections' credit balances; net profit is no longer added into it.
   `IncomeStatement.net_profit` takes the period's movement only
   (`full_balance=False`), as the income statement does.
+- Exchange rates and amounts in the reporting currency (#66). An
+  Entity with a reporting currency stores `ExchangeRate`s per foreign
+  currency and date. A foreign Transaction keeps the rate in force on
+  its date, fixed when it is posted. Every Ledger row and Balance
+  keeps its amount in its own currency, the rate, and
+  `local_amount`, the amount in the reporting currency. Reports add
+  `local_amount`, so they no longer refuse an Entity that has a
+  reporting currency; `MixedCurrencyError` still applies to Entities
+  without one. Account balances take `local=True` to give the
+  reporting currency figure. A Transaction's Line Item and tax
+  Accounts must be in its currency or the reporting currency. New
+  columns on `transaction`, `ledger` and `balance` need adding to
+  existing tables; the README's Configuration section has the SQL.
+  Hashes of existing rows are unchanged.
 
 ### Added
 

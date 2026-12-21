@@ -487,3 +487,72 @@ class ForeignCurrencyAccountError(AccountingExeption):
             "Accounts in other currencies."
         )
         super().__init__()
+
+
+class MissingExchangeRateError(AccountingExeption):
+    """
+    No Exchange Rate is in force for a currency on the date it is needed.
+
+    Args:
+        currency (str): The code of the currency.
+        date (datetime): The date the rate was needed for.
+    """
+
+    def __init__(self, currency, date) -> None:
+        self.message = (
+            f"No Exchange Rate for {currency} is in force on {date:%Y-%m-%d}. "
+            "Add one that covers the date, or set the rate on the "
+            "Transaction or Balance itself."
+        )
+        super().__init__()
+
+
+class InvalidExchangeRateError(AccountingExeption):
+    """
+    An exchange rate that cannot be used.
+
+    Args:
+        reason (str): Why the rate cannot be used.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid exchange rate: {reason}"
+        super().__init__()
+
+
+class OverlappingExchangeRateError(AccountingExeption):
+    """
+    Two Exchange Rates for the same currency are in force on the same date.
+
+    Args:
+        currency (str): The code of the currency.
+    """
+
+    def __init__(self, currency) -> None:
+        self.message = (
+            f"An Exchange Rate for {currency} is already in force for part of "
+            "this period. Close the existing rate with valid_to first."
+        )
+        super().__init__()
+
+
+class TransactionCurrencyError(AccountingExeption):
+    """
+    A Line Item Account is in neither the Transaction's currency nor the
+    Entity's reporting currency.
+
+    Its amounts could not be added to the Account's balance in its own
+    currency, so the Transaction is refused.
+
+    Args:
+        account (str): The name of the Account.
+        currency (str): The code of the Account's currency.
+        allowed (list): The codes of the currencies allowed.
+    """
+
+    def __init__(self, account, currency, allowed) -> None:
+        self.message = (
+            f"{account} is in {currency}, so it cannot be used in this "
+            f"Transaction, which allows Accounts in {' or '.join(allowed)} only."
+        )
+        super().__init__()
