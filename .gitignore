@@ -6,3 +6,12 @@ _pycache_
 dist/
 docs/_build/
 .venv/
+
+# Secrets and local overrides: never commit these.
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+credentials/
+config.local.toml

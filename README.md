@@ -516,13 +516,23 @@ session.commit()
 
 The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
 
+> **Import order:** configure the `config` object before importing any models or reports. Most settings are read when they are used, but the column types are fixed when the models are imported, so a later change to `amount_precision` has no effect (see below).
+
 ```python
+import os
+
 from python_accounting.config import config
 
-config.configure_database("postgresql+psycopg2://user:password@localhost/accounting")
-config.configure_hashing(salt="a secret salt", chain="entity")
+config.configure_database("postgresql+psycopg2://example-user:example-password@example.invalid/accounting")
+config.configure_hashing(salt=os.environ["PYTHON_ACCOUNTING_HASH_SALT"], chain="entity")
 config.configure_dates(long="%d %B %Y")
+
+from python_accounting.models import Entity  # import models and reports after configuring
 ```
+
+The default salt is a demonstration value. Every deployment is expected to set its own before posting any Transactions: generate it rather than inventing a guessable phrase, for example with `secrets.token_hex(32)` from the standard library, and keep it with the rest of the deployment's secrets, as the example does by reading it from the environment.
+
+The salt only starts the hash chain. With `chain="entity"` it enters the hash of each Entity's first Ledger record; with `"legacy"` it also enters that of any record whose id doesn't follow a Ledger record's. Every other hash is built from the stored hash of the record before it. The hashes therefore show a record that was changed without recomputing them, but someone who can write to the database can change a record and recompute the hashes after it without knowing the salt. They are a check on the data, not a protection of it: protect the database itself.
 
 `chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting. With `entity`, posting locks the Entity's row until the session commits or rolls back, so sessions posting for the same Entity at once take turns, and each Ledger record links to the one before it. On MySQL and MariaDB the lock is taken before the first record of the Entity is inserted, not just before posting, so other sessions writing records of that Entity also wait until the session ends. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error instead; roll back and post again. Whatever the chain, recording a new Transaction also locks its Entity until the session ends, so two sessions can't give Transactions the same number. The number follows the highest one in use for its prefix and Reporting Period, such as `JN01/0007`, so numbers given by hand don't clash with later ones (#58).
 
