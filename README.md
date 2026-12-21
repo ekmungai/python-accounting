@@ -516,6 +516,11 @@ session.commit()
   - Each side is valued at its own rate, except on the Assignment that uses up the invoice or the payment: it takes what is left of that side's posted amount in the reporting currency. Once both are used up, the control Account is cleared in the reporting currency to the last decimal place.
   - The Journal Entry moves the difference between the control Account and the Entity's `exchange_differences_account_id`, which must be a Non Operating Revenue Account in the reporting currency. A credit balance on it is a gain, a debit balance a loss.
   - An Assignment whose difference has been posted can be neither changed nor deleted.
+- **Closing-rate retranslation.** At a reporting date, `Retranslation` brings foreign currency monetary Accounts to their balance in their own currency times the closing rate (IAS 21.23 and 21.28, ASC 830-20-35-2).
+  - The closing rate is the Exchange Rate in force on the date, unless one is given. Non-monetary Accounts stay at their historical rate.
+  - Monetary Accounts are those whose type is in `[accounts.monetary]` in config.toml (Bank, Receivable, Payable, Control and the liabilities by default). An Account's `monetary` setting overrides its type.
+  - Building a `Retranslation` writes nothing, so its `lines` can be reviewed first. `post` posts each difference as a Journal Entry in the reporting currency against the exchange differences Account, at the end of the reporting date.
+  - Each difference is reversed at the start of the next day, so a later settlement doesn't count it again. At the last day of a Reporting Period nothing is reversed, because the next period's opening Balances carry the closing rate.
 - **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
 
 ```python
@@ -533,6 +538,16 @@ session.add(
         entity_id=entity.id,
     )
 )
+session.commit()
+```
+
+```python
+from python_accounting.utils.retranslation import Retranslation
+
+retranslation = Retranslation(session, datetime(2024, 3, 31))
+for line in retranslation.lines:
+    print(line.account.name, line.balance, line.closing_rate, line.local_balance, line.difference)
+retranslation.post(session)
 session.commit()
 ```
 
@@ -619,6 +634,7 @@ UPDATE balance SET local_amount = amount;
 ALTER TABLE balance ALTER COLUMN local_amount SET NOT NULL;
 ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER REFERENCES account(id);
 ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER REFERENCES transaction(id);
+ALTER TABLE account ADD COLUMN monetary BOOLEAN;
 
 -- MySQL and MariaDB
 ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
@@ -634,6 +650,7 @@ ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER,
   ADD FOREIGN KEY (exchange_differences_account_id) REFERENCES account(id);
 ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER,
   ADD FOREIGN KEY (exchange_difference_id) REFERENCES transaction(id);
+ALTER TABLE account ADD COLUMN monetary BOOLEAN;
 ```
 
 Rows posted before exchange rates existed were never converted. After the update above, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:

@@ -85,6 +85,14 @@
   currency balances, and Transactions in a currency other than their
   Account's can be neither assigned nor cleared. New columns on
   `entity` and `assignment`; see the README.
+- Closing-rate retranslation (#66). `Retranslation(session, date)`
+  works out, for review, the exchange difference of each foreign
+  currency monetary Account at the closing rate, and `post` posts
+  them against the exchange differences Account, reversing each on
+  the next day unless the date ends its Reporting Period. Monetary
+  Accounts are those whose type is listed under `[accounts.monetary]`
+  in config.toml, or whose new `monetary` column says so. New column
+  on `account`; see the README.
 
 ### Added
 
