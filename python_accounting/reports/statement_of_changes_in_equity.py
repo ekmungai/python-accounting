@@ -62,12 +62,16 @@ class StatementOfChangesInEquity(FinancialStatement):
         """(list): Opening, movement and closing per equity Account,
         presented as positive equity."""
 
-        net_profit = self._net_profit(session, equity_currencies)
-        opening_total = sum(row["opening"] for row in self.rows)
-        movement_total = sum(row["movement"] for row in self.rows) + net_profit
-        closing_total = opening_total + movement_total
+        brought_forward, net_profit = self._net_profit(session, equity_currencies)
+        opening_total = sum(row["opening"] for row in self.rows) + brought_forward
+        closing_total = (
+            opening_total + sum(row["movement"] for row in self.rows) + net_profit
+        )
 
         self.result_amounts[self.results.OPENING_BALANCE.name] = opening_total
+        self.result_amounts[self.results.PROFIT_BROUGHT_FORWARD.name] = (
+            brought_forward
+        )
         self.result_amounts[self.results.NET_PROFIT.name] = net_profit
         self.result_amounts[self.results.CLOSING_BALANCE.name] = closing_total
         self.totals[self.sections.EQUITY.name] = closing_total_raw
@@ -82,9 +86,7 @@ class StatementOfChangesInEquity(FinancialStatement):
                     account_type.value
                 ] = closing
 
-        rows = self._print_rows(
-            net_profit, opening_total, movement_total, closing_total
-        )
+        rows = self._print_rows()
         period = (
             f"For the period: "
             f"{self.start_date.strftime(configuration.dates['long'])} to "
@@ -103,8 +105,15 @@ class StatementOfChangesInEquity(FinancialStatement):
             IncomeStatement,
         )
 
-        profit = IncomeStatement.profit_balances(
-            session, self.start_date, self.end_date
+        # The income statement Accounts are read with their opening
+        # balances: an income statement Account has no opening Balance,
+        # so its opening is the profit earned from the start of the
+        # Reporting Period up to the statement's start date. That profit
+        # is not yet in any equity Account, so it opens the statement
+        # as profit brought forward, and the closing balance still ties
+        # to Total Equity when the statement starts mid-period.
+        profit = Account.section_balances(
+            session, IncomeStatement.Accounts, self.start_date, self.end_date
         )
         # The statement adds net profit to the equity balances, so the
         # currencies of both count, as on the balance sheet. With a
@@ -113,7 +122,7 @@ class StatementOfChangesInEquity(FinancialStatement):
         # refused rather than added together.
         self.currencies |= equity_currencies | profit["currencies"]
         refuse_mixed_currencies(self.currencies)
-        return profit["closing"] * -1
+        return profit["opening"] * -1, profit["movement"] * -1
 
     def _equity_rows(self, session):
         balances = Account.section_balances(
@@ -143,9 +152,15 @@ class StatementOfChangesInEquity(FinancialStatement):
         ]
         return rows, balances["closing"], balances["currencies"]
 
-    def _print_rows(self, net_profit, opening_total, movement_total, closing_total):
+    def _print_rows(self):
+        brought_forward = self.result_amounts[self.results.PROFIT_BROUGHT_FORWARD.name]
+        net_profit = self.result_amounts[self.results.NET_PROFIT.name]
+        opening_total = self.result_amounts[self.results.OPENING_BALANCE.name]
+        closing_total = self.result_amounts[self.results.CLOSING_BALANCE.name]
+        movement_total = closing_total - opening_total
         amount_width = configuration.reports["result_length"] + 1
         names = [row["account"].name for row in self.rows] + [
+            "Profit brought forward",
             "Net profit for the period",
             "Total Equity",
         ]
@@ -164,6 +179,10 @@ class StatementOfChangesInEquity(FinancialStatement):
         for row in self.rows:
             content += line(
                 row["account"].name, row["opening"], row["movement"], row["closing"]
+            )
+        if brought_forward != 0:
+            content += line(
+                "Profit brought forward", brought_forward, "", brought_forward
             )
         content += line("Net profit for the period", "", net_profit, "")
         content += f"\n{self.subtotal:>{self.width}}"

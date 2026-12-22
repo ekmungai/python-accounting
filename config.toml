@@ -188,6 +188,7 @@ EQUITY.account_types = ["EQUITY", "RECONCILIATION"]
 
 [reports.statement_of_changes_in_equity.results]
 OPENING_BALANCE = "Opening Balance"
+PROFIT_BROUGHT_FORWARD = "Profit Brought Forward"
 NET_PROFIT = "Net Profit for the Period"
 CLOSING_BALANCE = "Closing Balance"
 

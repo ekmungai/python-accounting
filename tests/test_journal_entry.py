@@ -13,6 +13,7 @@ from python_accounting.exceptions import (
     UnbalancedTransactionError,
     MissingMainAccountAmountError,
     InvalidTaxChargeError,
+    MissingLineItemError,
 )
 
 
@@ -139,10 +140,9 @@ def test_compound_journal_entry_ledgers(session, entity, currency):
         main_account_amount=25,
         compound=True,
     )
-    # L6: the compound balance check runs even with no line items, so
-    # the journal entry cannot be committed before its line items
-    # exist. The line items are persisted first and attached to the
-    # entry before it is added to the session.
+    session.add(transaction)
+    session.commit()
+
     line_item1 = LineItem(
         narration="Test line item one",
         account_id=account2.id,
@@ -171,7 +171,7 @@ def test_compound_journal_entry_ledgers(session, entity, currency):
 
     transaction.line_items.update([line_item1, line_item2, line_item3])
     session.add(transaction)
-    session.commit()
+    session.flush()
 
     transaction.post(session)
 
@@ -229,11 +229,6 @@ def test_journal_entry_validation(session, entity, currency):
     )
 
     transaction.main_account_amount = 25
-    # L6: the compound balance check runs even with no line items, so
-    # the entry must leave the session while its line items are
-    # persisted -- flushing them with the entry still pending would
-    # validate it unbalanced (25 debit against 0 credit) first.
-    session.expunge(transaction)
     line_item1 = LineItem(
         narration="Test line item one",
         account_id=account2.id,
@@ -281,7 +276,6 @@ def test_journal_entry_validation(session, entity, currency):
     session.flush()
 
     transaction.line_items.update([line_item1, line_item2, line_item3])
-    session.add(transaction)
     with pytest.raises(UnbalancedTransactionError) as e:
         session.commit()
     assert str(e.value) == "Total Debit amounts do not match total Credit amounts."
@@ -291,14 +285,13 @@ def test_journal_entry_validation(session, entity, currency):
     assert str(e.value) == "Compound JournalEntry Transactions cannot be charged Tax."
 
 
-def test_compound_journal_entry_without_line_items_is_unbalanced(
+def test_compound_journal_entry_without_line_items_saves_but_cannot_post(
     session, entity, currency
 ):
-    """L6: a compound journal with a main account amount and zero line
-    items fails validation with UnbalancedTransactionError. Its debit
-    total is 0 against a credit total of 100, so the sides cannot be
-    equal; before this fix the balance check was skipped when there
-    were no line items and validation passed."""
+    """A compound journal is saved before its line items exist, as
+    docs/compound_transaction.md shows, so the balance check waits for
+    line items. Posting it with none is refused: an unposted entry
+    never reaches the ledger."""
     account = Account(
         name="test account one",
         account_type=Account.AccountType.INVENTORY,
@@ -317,18 +310,17 @@ def test_compound_journal_entry_without_line_items_is_unbalanced(
         compound=True,
     )
     session.add(transaction)
-    with pytest.raises(UnbalancedTransactionError) as excinfo:
-        session.commit()
-    assert (
-        str(excinfo.value)
-        == "Total Debit amounts do not match total Credit amounts."
-    )
+    session.flush()
+
+    with pytest.raises(MissingLineItemError):
+        transaction.post(session)
+    assert not transaction.ledgers
 
 
 def test_balanced_compound_journal_entry_still_validates(
     session, entity, currency
 ):
-    """L6: a balanced compound journal still validates and posts. The
+    """A balanced compound journal validates and posts. The
     main account contributes 100 to the credit side and the one line
     item contributes 100 to the debit side, so the balance check
     passes and posting writes two ledgers."""
@@ -355,10 +347,6 @@ def test_balanced_compound_journal_entry_still_validates(
         main_account_amount=100,
         compound=True,
     )
-    # L6: the compound balance check runs even with no line items, so
-    # the entry cannot be committed before its line item exists. The
-    # line item is persisted first and attached to the entry before it
-    # is added to the session.
     line_item = LineItem(
         narration="Test line item one",
         account_id=account2.id,

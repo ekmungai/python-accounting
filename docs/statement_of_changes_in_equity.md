@@ -1,5 +1,5 @@
 ## Statement of Changes in Equity
-The Statement of Changes in Equity shows the movement in the entity's equity over the period. Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. The closing balance agrees with Total Equity on the Balance Sheet for the same end date.
+The Statement of Changes in Equity shows the movement in the entity's equity over the period. Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. When the statement starts after the start of the Reporting Period, the profit earned before its start date is not yet in any equity account, so it opens the statement as a "Profit brought forward" line. The closing balance agrees with Total Equity on the Balance Sheet for the same end date.
 
 **Parameters**: 
 - session (Session): The accounting session.
@@ -12,7 +12,7 @@ The Statement of Changes in Equity shows the movement in the entity's equity ove
 - rows (list): The opening, movement and closing balances of each equity Account, presented as positive equity.
 - balances (dict): The total closing balances of the Accounts in the statement, by Account category.
 - totals (dict): The Total closing balance of Accounts in the statement.
-- result_amounts (dict): The opening balance, net profit for the period, and closing balance.
+- result_amounts (dict): The opening balance (including any profit brought forward), the profit brought forward, net profit for the period, and closing balance.
 
  
 **Example**

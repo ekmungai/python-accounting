@@ -17,6 +17,7 @@ from python_accounting.exceptions import (
     MissingMainAccountAmountError,
     UnbalancedTransactionError,
     InvalidTaxChargeError,
+    FloatAmountError,
 )
 
 
@@ -70,11 +71,17 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
         Raises:
             UnbalancedTransactionError: If the debit amounts do not equal the credit amounts.
+            FloatAmountError: If the main account amount is a float.
 
         Returns:
             None
 
         """
+
+        # L2: a float main account amount is rejected, as a float Line
+        # Item amount is, before the balance check compares it.
+        if isinstance(self.main_account_amount, float):
+            raise FloatAmountError(self.__class__.__name__, "main_account_amount")
 
         if self.compound:
             if not self.main_account_amount:
@@ -82,13 +89,10 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
             debit_amounts, credit_amounts = self.get_compound_entries()
 
-            # L6: the balance check runs regardless of line item count. A
-            # compound journal with a main account amount and zero line
-            # items has a debit total of 0 against a nonzero credit total
-            # (or the reverse), so it is unbalanced; the old
-            # `len(self.line_items) > 0` guard let it pass validation,
-            # and only posting blocked it (MissingLineItemError).
-            if sum(d[1] for d in debit_amounts) != sum(c[1] for c in credit_amounts):
+            if (
+                sum(d[1] for d in debit_amounts) != sum(c[1] for c in credit_amounts)
+                and len(self.line_items) > 0
+            ):
                 raise UnbalancedTransactionError
 
         super().validate(session)

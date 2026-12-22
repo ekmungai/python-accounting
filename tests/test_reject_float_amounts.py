@@ -24,6 +24,7 @@ from dateutil.relativedelta import relativedelta
 from python_accounting.exceptions import FloatAmountError
 from python_accounting.models import (
     Account,
+    Assignment,
     Balance,
     Currency,
     ExchangeRate,
@@ -31,7 +32,12 @@ from python_accounting.models import (
     Tax,
     Transaction,
 )
-from python_accounting.transactions import CashSale
+from python_accounting.transactions import (
+    CashSale,
+    ClientInvoice,
+    ClientReceipt,
+    JournalEntry,
+)
 
 
 def _account(session, entity, currency, account_type):
@@ -280,3 +286,63 @@ def test_float_transaction_exchange_rate_rejected(session, entity, currency):
     with pytest.raises(FloatAmountError) as excinfo:
         session.flush()
     assert "CashSale exchange_rate" in str(excinfo.value)
+
+
+def test_float_main_account_amount_rejected(session, entity, currency):
+    """L2: a float main_account_amount on a compound Journal Entry
+    raises FloatAmountError naming the field, rather than the balance
+    check comparing the float with the Line Item amounts and reporting
+    the entry as unbalanced."""
+
+    bank = _account(session, entity, currency, Account.AccountType.BANK)
+    client = _account(session, entity, currency, Account.AccountType.RECEIVABLE)
+    line_item = LineItem(
+        narration="Test line",
+        account_id=client.id,
+        amount=Decimal("0.1"),
+        credited=True,
+        entity_id=entity.id,
+    )
+    session.add(line_item)
+    session.flush()
+    journal_entry = JournalEntry(
+        narration="Test journal",
+        transaction_date=datetime.now(),
+        account_id=bank.id,
+        entity_id=entity.id,
+        compound=True,
+        credited=False,
+        main_account_amount=0.1,
+    )
+    journal_entry.line_items.add(line_item)
+    session.add(journal_entry)
+    with pytest.raises(FloatAmountError) as excinfo:
+        session.flush()
+    assert "JournalEntry main_account_amount" in str(excinfo.value)
+
+
+def test_float_assignment_amount_rejected(
+    session, entity, currency, post_document
+):
+    """L2: a float Assignment amount raises FloatAmountError naming the
+    amount field, rather than being stored."""
+
+    bank = _account(session, entity, currency, Account.AccountType.BANK)
+    client = _account(session, entity, currency, Account.AccountType.RECEIVABLE)
+    revenue = _account(
+        session, entity, currency, Account.AccountType.OPERATING_REVENUE
+    )
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+    assignment = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        amount=0.1,
+        entity_id=entity.id,
+    )
+    # An Assignment is validated when it is added to the session.
+    with pytest.raises(FloatAmountError) as excinfo:
+        session.add(assignment)
+    assert "Assignment amount" in str(excinfo.value)

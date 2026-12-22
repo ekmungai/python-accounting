@@ -304,3 +304,46 @@ def test_statement_of_changes_in_equity_exchange_difference(
 
     schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
     assert not any(schedule.balances.values())
+
+
+def test_statement_of_changes_in_equity_mid_period_start(
+    session, entity, currency, post_document
+):
+    """Capital of 500 on 15 January and a cash sale of 200 on 1
+    February, with the statement starting on 1 June. The 200 profit
+    earned before the start date is in no equity Account yet, so it
+    opens the statement as profit brought forward: opening 700, no
+    movement, closing 700, which is Total Equity on the balance sheet.
+    Without it the statement closed at 500."""
+    year = datetime.now().year
+    bank = _account(session, entity, currency, "Bank", Account.AccountType.BANK)
+    capital = _account(
+        session, entity, currency, "Capital", Account.AccountType.EQUITY
+    )
+    revenue = _account(
+        session,
+        entity,
+        currency,
+        "Sales",
+        Account.AccountType.OPERATING_REVENUE,
+    )
+    post_document(JournalEntry, capital, bank, datetime(year, 1, 15), "500")
+    post_document(CashSale, bank, revenue, datetime(year, 2, 1), "200")
+
+    statement = StatementOfChangesInEquity(session, datetime(year, 6, 1))
+    assert statement.result_amounts["PROFIT_BROUGHT_FORWARD"] == 200
+    assert statement.result_amounts["OPENING_BALANCE"] == 700
+    assert statement.result_amounts["NET_PROFIT"] == 0
+    assert statement.result_amounts["CLOSING_BALANCE"] == 700
+    assert (
+        statement.result_amounts["CLOSING_BALANCE"]
+        == BalanceSheet(session).result_amounts["TOTAL_EQUITY"]
+    )
+    assert "Profit brought forward" in str(statement)
+
+    # From the start of the period nothing is brought forward.
+    statement = StatementOfChangesInEquity(session)
+    assert statement.result_amounts["PROFIT_BROUGHT_FORWARD"] == 0
+    assert statement.result_amounts["NET_PROFIT"] == 200
+    assert statement.result_amounts["CLOSING_BALANCE"] == 700
+    assert "Profit brought forward" not in str(statement)
