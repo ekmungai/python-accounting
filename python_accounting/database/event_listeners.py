@@ -28,7 +28,7 @@ from python_accounting.models import (
 )
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import MissingEntityError
-from python_accounting.config import config
+from python_accounting.config import config, check_strong_algorithm
 
 
 def _filter_options(execute_state, option) -> bool:
@@ -226,6 +226,8 @@ class EventListenersMixin:
         ledgers = [model for model in self.new if isinstance(model, Ledger)]
         if not ledgers:
             return
+        # Normally refused before the flush already; this covers Ledgers added during it.
+        check_strong_algorithm(config.hashing["algorithm"])
         connection = self.connection()
         for ledger in sorted(ledgers, key=lambda row: row.id):
             # The predecessor is read with a locking read (#56), so
@@ -241,6 +243,12 @@ class EventListenersMixin:
                     previous_hash_id=previous.id if previous else None,
                 )
             )
+
+    def _check_hashing_algorithm(self, _, __) -> None:
+        # New Ledger records are hashed after the flush (_set_ledger_hashes). A weak algorithm
+        # is refused here, before anything is written, rather than mid-flush (#70).
+        if any(isinstance(model, Ledger) for model in self.new):
+            check_strong_algorithm(config.hashing["algorithm"])
 
     def _lock_entities(self, _, __) -> None:
         # Numbering: a new Transaction is numbered from the highest number its Entity has used
@@ -312,6 +320,9 @@ def register_listeners(session_class) -> None:
     )
     event.listen(
         session_class, "transient_to_pending", EventListenersMixin._set_object_index
+    )
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._check_hashing_algorithm
     )
     # The Entity locks come first: validation numbers new Transactions under them.
     event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)

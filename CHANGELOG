@@ -114,6 +114,17 @@
 
 ### Added
 
+- Weak hashing algorithms are refused for new hashes (#70). Posting,
+  erasing a Ledger record and re-hashing write new hashes only with
+  `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`,
+  `blake2b` or `blake2s` (`config.STRONG_ALGORITHMS`), and raise
+  `WeakHashingAlgorithmError` before anything is written otherwise.
+  Records hashed with a weak algorithm still verify. `rehash_ledgers`
+  takes `from_hashing` and `to_hashing`, the salt, algorithm and chain
+  to re-hash between, so a database moves off a weak algorithm or to a
+  new salt the way it changes chain. `configure_hashing` and
+  config.toml refuse an algorithm hashlib doesn't know.
+
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
 - `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 19, so 15 integer digits, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
 - `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53). It also records each record's predecessor in `previous_hash_id`, under either chain the previous Ledger of the same Entity, as posting stores it, and NULL for an Entity's first.
@@ -239,6 +250,7 @@
   On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
 - Post through a session from `get_session`. A plain SQLAlchemy Session no longer hashes new Ledger records, so they are stored with a NULL hash and fail `is_secure`, and it no longer refreshes `updated_at`.
 - Foreign key names apply to tables created from now on. Existing databases keep the names they were created with (on MySQL, for example, `account_ibfk_1`), so tools that compare constraint names, such as Alembic's autogenerate, may report the difference.
+- Weak hashing algorithms (#70): with `algorithm` set to one other than `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s`, such as `md5` or `sha1`, posting raises `WeakHashingAlgorithmError`. Existing records still verify. Before posting again, re-hash them with `rehash_ledgers(session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"})`, then configure the new algorithm and commit; the README's Configuration section has the steps. An algorithm hashlib doesn't know now fails when it is configured rather than when posting.
 - Timestamps: `created_at` and `updated_at` now have a UTC server
   default. They are already `NOT NULL`. Existing deployments add the
   default to the two columns on every table that carries them

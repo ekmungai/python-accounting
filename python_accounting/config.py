@@ -25,14 +25,66 @@ records verify only under the settings they were hashed with. ::
     from python_accounting.models import Entity  # import models and reports after configuring
 
 """
+import hashlib
 import os
 import pathlib
 import tomllib
+
+STRONG_ALGORITHMS = (
+    "sha256",
+    "sha384",
+    "sha512",
+    "sha3_256",
+    "sha3_384",
+    "sha3_512",
+    "blake2b",
+    "blake2s",
+)
+"""(tuple): The hashing algorithms new Ledger hashes may be written with (#70). Hashes
+written with any other algorithm, such as 'md5' or 'sha1', can still be verified and
+re-hashed to one of these with `rehash_ledgers`."""
 
 
 def _check_chain(chain) -> None:
     if chain not in ("legacy", "entity"):
         raise ValueError(f"Unknown hashing chain {chain!r}, use 'legacy' or 'entity'.")
+
+
+def check_algorithm(algorithm) -> None:
+    """
+    Refuses a hashing algorithm hashlib cannot compute by name.
+
+    Args:
+        algorithm (str): The hashing algorithm.
+
+    Raises:
+        ValueError: If hashlib has no fixed-length algorithm of that name.
+    """
+    # Any algorithm hashlib can call by name is accepted here, weak or not, so a database
+    # hashed with a weak one can still be verified and re-hashed. Only writing new hashes
+    # with a weak one is refused (see `check_strong_algorithm`).
+    if algorithm not in hashlib.algorithms_guaranteed or algorithm.startswith("shake_"):
+        raise ValueError(
+            f"Unknown hashing algorithm {algorithm!r}, use one of {STRONG_ALGORITHMS}."
+        )
+
+
+def check_strong_algorithm(algorithm) -> None:
+    """
+    Refuses an algorithm that new Ledger hashes may not be written with.
+
+    Args:
+        algorithm (str): The hashing algorithm.
+
+    Raises:
+        WeakHashingAlgorithmError: If the algorithm is not one of `STRONG_ALGORITHMS`.
+    """
+    if algorithm not in STRONG_ALGORITHMS:
+        from python_accounting.exceptions import (  # pylint: disable=import-outside-toplevel
+            WeakHashingAlgorithmError,
+        )
+
+        raise WeakHashingAlgorithmError(algorithm, STRONG_ALGORITHMS)
 
 
 class Config:
@@ -69,6 +121,10 @@ class Config:
             'hashing salt', is a demonstration value: every deployment must
             set its own salt, generated rather than guessable.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
+            Any algorithm hashlib names can be verified, but new hashes are only written with
+            one of `STRONG_ALGORITHMS` (the SHA-2, SHA-3 and BLAKE2 ones): posting with another,
+            such as 'md5' or 'sha1', raises `WeakHashingAlgorithmError`. Re-hash a database
+            hashed with one with `rehash_ledgers`.
             chain (str): How each Ledger record's hash takes in the one before it. 'legacy' (the
             default) uses the record whose id is one less, which can be another kind of record, so
             the chain has gaps. 'entity' uses the previous Ledger record of the same Entity, so
@@ -146,6 +202,7 @@ class Config:
             for k, v in configuration.items():
                 setattr(self, k, v)
         _check_chain(self.hashing.get("chain", "legacy"))
+        check_algorithm(self.hashing["algorithm"])
 
     def configure_database(
         self, url, echo=False, include_deleted=False, ignore_isolation=False
@@ -176,12 +233,16 @@ class Config:
             salt (str): The initial value for the ledger hashing. The default is a
             demonstration value; every deployment must set its own.
             algorithm (str): The Algorithm to use for encoding the hashes. Defaults to 'sha256'.
+            New hashes are only written with one of `STRONG_ALGORITHMS`; any other can
+            still be verified and re-hashed, see `hashing`.
             chain (str): 'legacy' or 'entity', see `hashing`. Defaults to 'legacy'.
 
         Raises:
-            ValueError: If the chain is not 'legacy' or 'entity'.
+            ValueError: If the chain is not 'legacy' or 'entity', or hashlib has no
+                algorithm of that name.
         """
         _check_chain(chain)
+        check_algorithm(algorithm)
         self.hashing["salt"] = salt
         self.hashing["algorithm"] = algorithm
         self.hashing["chain"] = chain

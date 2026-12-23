@@ -17,7 +17,7 @@ from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, ForeignKey, Enum, Index, select, update, func
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.config import config
+from python_accounting.config import config, check_strong_algorithm
 from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
 
@@ -71,6 +71,23 @@ def _hash_input_values(source, predecessor_hash) -> list:
             local_amount.normalize(),
         ]
     return values
+
+
+def hashing_settings(hashing=None, chain=None) -> dict:
+    """The hashing settings to hash under: the configured ones, with any given replacing them.
+
+    Args:
+        hashing (dict): Any of 'salt', 'algorithm' and 'chain', in place of the configured
+            ones. Defaults to None, for the configured settings.
+        chain (str): The chain, in place of the configured one or that in `hashing`.
+
+    Returns:
+        dict: The salt, algorithm and chain.
+    """
+    settings = {"chain": "legacy", **config.hashing, **(hashing or {})}
+    if chain is not None:
+        settings["chain"] = chain
+    return settings
 
 
 def _digest_hash(algorithm, values) -> str:
@@ -402,7 +419,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         return connection.execute(query).first()
 
     def get_hash(
-        self, connection, locking=False, chain=None, *, previous=_UNSET
+        self, connection, locking=False, chain=None, *, previous=_UNSET, hashing=None
     ) -> str:
         """Calculate the hash of the Ledger.
 
@@ -431,24 +448,27 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 ``row.hash``). When omitted it is looked up here. Only
                 used when the chain is ``entity``: in ``legacy`` mode
                 the row at ``id - 1`` is always used, as before.
+            hashing (dict): Keyword only. Any of 'salt', 'algorithm' and
+                'chain' to hash under in place of the configured ones,
+                as `rehash_ledgers` does. `chain` takes precedence.
 
         Returns:
             str: The hex digest of the Ledger's contents.
         """
-        algorithm = config.hashing["algorithm"]
+        settings = hashing_settings(hashing, chain)
 
-        if (chain or config.hashing.get("chain", "legacy")) == "entity":
+        if settings["chain"] == "entity":
             if previous is _UNSET:
                 previous = self.get_predecessor(connection, locking=locking)
-            predecessor_hash = previous.hash if previous else config.hashing["salt"]
+            predecessor_hash = previous.hash if previous else settings["salt"]
         else:
             last = connection.execute(
                 select(Ledger).where(Ledger.id == self.id - 1)
             ).fetchone()
-            predecessor_hash = last.hash if last else config.hashing["salt"]
+            predecessor_hash = last.hash if last else settings["salt"]
 
         return _digest_hash(
-            algorithm, _hash_input_values(self, predecessor_hash)
+            settings["algorithm"], _hash_input_values(self, predecessor_hash)
         )
 
     @staticmethod
@@ -479,8 +499,14 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 accounting session.
             entity_id (int): The Entity whose chain is rehashed.
             start_id (int): The id of the first Ledger to rehash.
+
+        Raises:
+            WeakHashingAlgorithmError: If the configured algorithm is not
+                one new hashes may be written with, before anything is
+                written.
         """
         algorithm = config.hashing["algorithm"]
+        check_strong_algorithm(algorithm)
         entity_chain = config.hashing.get("chain", "legacy") == "entity"
         predecessor = connection.execute(
             select(Ledger.id, Ledger.hash)
