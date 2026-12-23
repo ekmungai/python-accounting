@@ -133,6 +133,16 @@
 
 ### Added
 
+- The statements of IFRS 18, required for years starting on or after
+  1 January 2027. `Account.statement_category` puts an income or
+  expense Account in the operating (the default), investing,
+  financing, income taxes or discontinued operations category, and
+  `StatementOfProfitOrLoss` gives operating profit and profit before
+  financing and income taxes. `CashflowStatement` takes `ifrs_18=True`
+  to start from operating profit, with interest and dividends in fixed
+  sections. `IncomeStatement` is unchanged.
+- `StatementOfComprehensiveIncome` adds other comprehensive income,
+  kept in Equity Accounts with an OCI `statement_category`, to profit.
 - `python_accounting.utils.schema_upgrade` brings the tables of
   version 2.0.0 or later up to the installed version. `find` lists
   what is missing with the SQL that adds it, and `upgrade` runs it and

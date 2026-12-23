@@ -140,6 +140,25 @@ class FinancialStatement:
 
         self.balances.update({"debit": 0, "credit": 0})
 
+    def _add(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, section, label, amount, account, category
+    ) -> None:
+        """Adds an Account's amount to a line of a section."""
+        category_id, category = category
+        self.totals[section] += amount
+        self.balances[section][label] = self.balances[section].get(label, 0) + amount
+        line = (
+            self.accounts[section]
+            .setdefault(label, {})
+            .setdefault(
+                category_id,
+                {**category, "total": 0, "accounts": [], "amounts": []},
+            )
+        )
+        line["total"] += amount
+        line["accounts"].append(account)
+        line["amounts"].append((account, amount))
+
     def _refuse_unreported_types(self, *reports) -> None:
         """
         Refuse to leave out an Account type that has a balance.
@@ -299,11 +318,15 @@ class FinancialStatement:
         self.width = max(len(period), 45)
         return f"""\n{self.session.entity.name.center(self.width)}\n{self.title.center(self.width)}\n{period.center(self.width)}"""
 
-    def _print_section(self, section, factor=1) -> str:
-        content = f"\n{section.value}"
+    def _print_section(self, section, factor=1, lines=None) -> str:
+        if lines is None:
+            lines = self.balances[section.name]
+        return f"\n{section.value}{self._print_lines(lines, factor)}"
 
-        for account_type, balance in self.balances[section.name].items():
-            label = f"\n{self.indent}{account_type}"
+    def _print_lines(self, lines, factor=1) -> str:
+        content = ""
+        for line, balance in lines.items():
+            label = f"\n{self.indent}{line}"
             content += f"{label}{balance * factor:>{self.width - len(label) + 1}}"
         return content
 

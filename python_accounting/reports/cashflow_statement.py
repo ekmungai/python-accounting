@@ -22,7 +22,7 @@ from python_accounting.utils.dates import get_dates
 from python_accounting.models import Account
 
 
-# pylint: disable=too-few-public-methods
+# pylint: disable=too-few-public-methods,too-many-instance-attributes
 class CashflowStatement(FinancialStatement):
     # pylint: disable=line-too-long
     """
@@ -32,6 +32,11 @@ class CashflowStatement(FinancialStatement):
     equipment bought on credit or with a loan. It is listed under `non_cash` instead. When a
     Supplier Bill for equipment is paid, and the payment assigned to it, the payment is
     investing.
+
+    With `ifrs_18`, it follows IAS 7 as IFRS 18 changes it for years starting on or after
+    1 January 2027: it starts from operating profit, interest and dividends received are
+    investing and interest paid is financing. The Accounts say which they are with their
+    `statement_category`.
     """
 
     _is_for_a_period = True
@@ -49,15 +54,26 @@ class CashflowStatement(FinancialStatement):
 
     # pylint: enable=line-too-long
     def __init__(
-        self, session, start_date: datetime = None, end_date: datetime = None
+        self,
+        session,
+        start_date: datetime = None,
+        end_date: datetime = None,
+        ifrs_18: bool = False,
     ) -> None:
         self.start_date, self.end_date, _, _ = get_dates(session, start_date, end_date)
         super().__init__(session)
 
+        self.ifrs_18 = ifrs_18
         self.sub_sections = {
-            k: v["sub_sections"]
+            k: list(v["sub_sections"])
             for k, v in config.reports[self.config]["sections"].items()
         }
+        self._labels = {
+            k: v["label"]
+            for k, v in config.reports[self.config]["sub_sections"].items()
+        }
+        if ifrs_18:
+            self._split_net_profit()
 
         self._get_sections(self.start_date, self.end_date, False)
 
@@ -127,74 +143,122 @@ class CashflowStatement(FinancialStatement):
          Financing: {self.totals[self.sections.FINANCING_CASH_FLOW.name]},
          Net: {self.totals[self.sections.NET_CASH_FLOW.name]}"""
 
+    def _split_net_profit(self) -> None:
+        """Gives each category of income and expenses a line, in place of net profit."""
+        categories = config.reports[self.config]["statement_categories"]
+        for category, (section, label) in categories.items():
+            self._labels[category] = label
+            sub_sections = self.sub_sections[section]
+            if category == "OPERATING":
+                sub_sections[sub_sections.index("NET_PROFIT")] = category
+            else:
+                sub_sections.append(category)
+
+    def _group(self, account_type, category) -> str:
+        """What the statement knows an Account by, from the names of its type and category."""
+        if category is not None and category.startswith("OCI"):
+            return "OCI"
+        if self.ifrs_18 and account_type in self._profit_types:
+            return category or "OPERATING"
+        return account_type
+
+    @property
+    def _profit_types(self) -> list:
+        return config.reports[self.config]["sub_sections"]["NET_PROFIT"][
+            "account_types"
+        ]
+
     def _get_sections(
         self,
         start_date: datetime = None,
         end_date: datetime = None,
         full_balance: bool = True,
     ) -> None:
-        definitions = config.reports[self.config]["sub_sections"]
-        flows = {}
-        for sub_sections in self.sub_sections.values():
-            for sub_section in sub_sections:
-                balances = Account.section_balances(
-                    self.session,
-                    definitions[sub_section]["account_types"],
-                    start_date,
-                    end_date,
-                    full_balance,
-                )
-                self.currencies |= balances["currencies"]
-                # L7: the cashflow display sign is applied here, in
-                # this report's own state. section_balances returns
-                # the true movement; the old code read a movement
-                # that had already been negated onto the account
-                # object, so the sign lived in shared state.
-                flows[sub_section] = balances["movement"] * -1
+        flows = defaultdict(int)
+        for sub_section, content in config.reports[self.config]["sub_sections"].items():
+            balances = Account.section_balances(
+                self.session,
+                content["account_types"],
+                start_date,
+                end_date,
+                full_balance,
+            )
+            self.currencies |= balances["currencies"]
+            # L7: the cashflow display sign is applied here, in
+            # this report's own state. section_balances returns
+            # the true movement; the old code read a movement
+            # that had already been negated onto the account
+            # object, so the sign lived in shared state.
+            if self.ifrs_18 and sub_section == "NET_PROFIT":
+                for category in balances["categories"].values():
+                    for account, amount in category["amounts"]:
+                        flows[self._account_group(account)] -= amount
+            else:
+                flows[sub_section] -= balances["movement"]
         refuse_mixed_currencies(self.currencies)
 
         for sub_section, adjustment in self._adjustments().items():
-            flows[sub_section] = flows.get(sub_section, 0) + adjustment
+            flows[sub_section] += adjustment
         for section, sub_sections in self.sub_sections.items():
             for sub_section in sub_sections:
                 if flows[sub_section] != 0:
-                    label = definitions[sub_section]["label"]
+                    label = self._labels[sub_section]
                     self.balances[section][label] = flows[sub_section]
                     self.totals[section] += flows[sub_section]
 
+    def _account_group(self, account) -> str:
+        category = account.statement_category
+        return self._group(account.account_type.name, category and category.name)
+
+    def _owners(self) -> dict:
+        """The sub section each group of Accounts is adjusted in."""
+        definitions = config.reports[self.config]["sub_sections"]
+        owners = {
+            account_type: sub_section
+            for sub_section, content in definitions.items()
+            for account_type in content["account_types"]
+        }
+        owners["OCI"] = owners[Account.AccountType.EQUITY.name]
+        # Profit stays as it is on the income statement. What is in it without having
+        # moved cash is a line of its own.
+        if self.ifrs_18:
+            categories = config.reports[self.config]["statement_categories"]
+            owners.update({category: category for category in categories})
+            owners["OPERATING"] = "NON_CASH_ITEMS"
+        else:
+            owners.update(dict.fromkeys(self._profit_types, "NON_CASH_ITEMS"))
+        return owners
+
     def _adjustments(self) -> dict:
         """What to add to each sub section so that it only holds cash flows."""
-        definitions = config.reports[self.config]["sub_sections"]
-        owner = {
-            account_type: sub_section
-            for sub_sections in self.sub_sections.values()
-            for sub_section in sub_sections
-            for account_type in definitions[sub_section]["account_types"]
-        }
-        profit = set(definitions["NET_PROFIT"]["account_types"])
-        # Net profit stays as it is on the income statement. What is in it without having
-        # moved cash is a line of its own.
-        owner.update(dict.fromkeys(profit, "NON_CASH_ITEMS"))
+        owners = self._owners()
         outside = {
-            account_type
+            group
+            for group, sub_section in owners.items()
             for section in ("INVESTMENT_CASH_FLOW", "FINANCING_CASH_FLOW")
-            for sub_section in self.sub_sections[section]
-            for account_type in definitions[sub_section]["account_types"]
+            if sub_section in self.sub_sections[section]
         }
         cash = Account.AccountType.BANK.name
-        depreciation = set(definitions["PROVISIONS"]["account_types"])
+        # Entries with one of these are not investing or financing transactions, but profit
+        # and losses, depreciation and revaluations.
+        undisclosed = {
+            "OCI",
+            *self._profit_types,
+            *config.reports[self.config]["statement_categories"],
+            *config.reports[self.config]["sub_sections"]["PROVISIONS"]["account_types"],
+        }
 
         adjustments = defaultdict(int)
         self.non_cash = []
         for (post, folio), amount in sorted(
-            pairs(self.session, self.start_date, self.end_date).items()
+            pairs(self.session, self.start_date, self.end_date, self._group).items()
         ):
             if cash in (post, folio) or not outside & {post, folio} or post == folio:
                 continue
             # Both sides are in the movements, with opposite signs.
-            adjustments[owner[post]] += amount
-            adjustments[owner[folio]] -= amount
-            if not (profit | depreciation) & {post, folio}:
+            adjustments[owners[post]] += amount
+            adjustments[owners[folio]] -= amount
+            if not undisclosed & {post, folio}:
                 debit, credit = (post, folio) if amount > 0 else (folio, post)
                 self.non_cash.append(
                     {
@@ -206,16 +270,22 @@ class CashflowStatement(FinancialStatement):
 
         # Settling such a Transaction is when its cash moves.
         for (post, folio), amount in settled_pairs(
-            self.session, self.start_date, self.end_date
+            self.session, self.start_date, self.end_date, self._group
         ).items():
             if folio in outside:
-                adjustments[owner[post]] -= amount
-                adjustments[owner[folio]] += amount
+                adjustments[owners[post]] -= amount
+                adjustments[owners[folio]] += amount
 
         self._exchange_on_cash = exchange_on_cash(
             self.session, self.start_date, self.end_date
         )
-        adjustments["NON_CASH_ITEMS"] -= self._exchange_on_cash
+        if self._exchange_on_cash != 0:
+            differences = self.session.get(
+                Account, self.session.entity.exchange_differences_account_id
+            )
+            adjustments[
+                owners[self._account_group(differences)]
+            ] -= self._exchange_on_cash
         return adjustments
 
     def to_dict(self) -> dict:
@@ -239,11 +309,4 @@ class CashflowStatement(FinancialStatement):
             label = f"\n{self.indent}{item['debit']} / {item['credit']}"
             # The two types together can be wider than the report.
             content += f"{label} {item['amount']:>{max(self.width - len(label), 1)}}"
-        return content
-
-    def _print_section(self, section, factor=1) -> str:
-        content = f"\n{section.value}"
-        for sub_section, total in self.balances[section.name].items():
-            label = f"\n{self.indent}{sub_section}"
-            content += f"{label}{total * factor:>{self.width - len(label) + 1}}"
         return content

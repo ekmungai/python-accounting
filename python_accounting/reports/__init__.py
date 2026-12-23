@@ -10,6 +10,8 @@ Provides financial accounting reports.
 
 """
 from .income_statement import IncomeStatement
+from .profit_or_loss import StatementOfProfitOrLoss
+from .comprehensive_income import StatementOfComprehensiveIncome
 from .balance_sheet import BalanceSheet
 from .statement_of_changes_in_equity import StatementOfChangesInEquity
 from .aging_schedule import AgingSchedule

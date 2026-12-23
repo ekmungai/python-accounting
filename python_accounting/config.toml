@@ -75,6 +75,17 @@ OVERHEAD_EXPENSE.account_code = 15000 # 15000 - 15999
 OTHER_EXPENSE.label = "Other Expense"
 OTHER_EXPENSE.account_code = 16000 # 16000 - 16999
 
+# Categories of income and expenses (IFRS 18.47), and of other comprehensive income.
+# See Account.statement_category.
+[accounts.statement_categories]
+OPERATING = "Operating"
+INVESTING = "Investing"
+FINANCING = "Financing"
+INCOME_TAXES = "Income Taxes"
+DISCONTINUED_OPERATIONS = "Discontinued Operations"
+OCI_NOT_RECLASSIFIED = "Items not to be Reclassified to Profit or Loss"
+OCI_RECLASSIFIED = "Items that may be Reclassified to Profit or Loss"
+
 [accounts.purchasables]
 types = ["OPERATING_EXPENSE", "DIRECT_EXPENSE", "OVERHEAD_EXPENSE", "OTHER_EXPENSE", "NON_CURRENT_ASSET", "CURRENT_ASSET", "INVENTORY"]
 
@@ -130,6 +141,8 @@ income_statement.title = "Income Statement"
 balance_sheet.title = "Balance Sheet"
 cashflow_statement.title = "Cashflow Statement"
 trial_balance.title = "Trial Balance"
+profit_or_loss.title = "Statement of Profit or Loss"
+comprehensive_income.title = "Statement of Comprehensive Income"
 statement_of_changes_in_equity.title = "Statement of Changes in Equity"
 
 [reports.aging_schedule_brackets] # bracket label = max age 
@@ -158,6 +171,33 @@ TOTAL_REVENUE = "Gross Profit plus Other Income"
 GROSS_PROFIT = "Gross Profit"
 TOTAL_EXPENSES = "Total Expenses"
 NET_PROFIT = "Net Profit"
+
+
+# The statement of profit or loss of IFRS 18. Its Accounts are those of the income
+# statement, by Account.statement_category.
+[reports.profit_or_loss.sections]
+OPERATING.label = "Operating"
+INVESTING.label = "Investing"
+FINANCING.label = "Financing"
+INCOME_TAXES.label = "Income Taxes"
+DISCONTINUED_OPERATIONS.label = "Discontinued Operations"
+
+[reports.profit_or_loss.results]
+GROSS_PROFIT = "Gross Profit"
+OPERATING_PROFIT = "Operating Profit"
+PROFIT_BEFORE_FINANCING_AND_TAXES = "Profit before Financing and Taxes"
+PROFIT_BEFORE_TAXES = "Profit before Income Taxes"
+CONTINUING_PROFIT = "Profit from Continuing Operations"
+PROFIT = "Profit"
+
+[reports.comprehensive_income.sections]
+OCI_NOT_RECLASSIFIED.label = "Items not to be Reclassified to Profit or Loss"
+OCI_RECLASSIFIED.label = "Items that may be Reclassified to Profit or Loss"
+
+[reports.comprehensive_income.results]
+PROFIT = "Profit"
+OTHER_COMPREHENSIVE_INCOME = "Other Comprehensive Income"
+TOTAL_COMPREHENSIVE_INCOME = "Total Comprehensive Income"
 
 
 [reports.balance_sheet.sections]
@@ -259,6 +299,15 @@ NON_CURRENT_LIABILITIES.account_types = ["NON_CURRENT_LIABILITY"]
 
 EQUITY.label = "Equity" 
 EQUITY.account_types = ["EQUITY", "RECONCILIATION"]
+
+# With ifrs_18=True, net profit is split by Account.statement_category: the section each
+# category goes in, and the label of its line (IAS 7 as amended by IFRS 18).
+[reports.cashflow_statement.statement_categories]
+OPERATING = ["OPERATING_CASH_FLOW", "Operating Profit"]
+INCOME_TAXES = ["OPERATING_CASH_FLOW", "Income Taxes"]
+DISCONTINUED_OPERATIONS = ["OPERATING_CASH_FLOW", "Discontinued Operations"]
+INVESTING = ["INVESTMENT_CASH_FLOW", "Interest and Dividends Received"]
+FINANCING = ["FINANCING_CASH_FLOW", "Interest Paid"]
 
 [reports.cashflow_statement.results]
 END_CASH_BALANCE = "Ending Cash Balance"
