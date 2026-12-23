@@ -122,6 +122,7 @@
 - `python_accounting.utils.ledger_verification.backfill_previous_hash_id(session)`, which fills the stored predecessor link for rows written before the link was recorded. It changes no hash; see Upgrading.
 - `StatementOfChangesInEquity` in `python_accounting.reports`, the statement of changes in equity (IAS 1.106, ASC 505-10-50-2). Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. A statement starting after the start of the Reporting Period opens with the profit earned before its start date as profit brought forward (`PROFIT_BROUGHT_FORWARD` in `result_amounts`), so the closing balance ties to Total Equity on the balance sheet for any start date.
 - Current and non-current subtotals on the balance sheet (IAS 1.60), printed and in `result_amounts` as `CURRENT_ASSETS`, `NON_CURRENT_ASSETS`, `CURRENT_LIABILITIES`, and `NON_CURRENT_LIABILITIES`. Which account types fall in each group is configuration under `reports.balance_sheet.classification` in `config.toml`; by default `CONTROL` (tax) accounts are current liabilities.
+- A Foreign Currencies example in the docs (#66) follows a EUR invoice for a USD Entity through its rate, a month-end retranslation and its reversal, and settlement at another rate. A test runs the example and checks every figure it prints.
 
 ### Fixes
 
