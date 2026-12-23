@@ -117,6 +117,10 @@
 
 ### Fixes
 
+- The README's Usage example runs again: it commits after posting each
+  Transaction, as the library no longer commits, so the Assignment no
+  longer finds them unposted. A test runs the example and checks its
+  figures and reports (#97).
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
