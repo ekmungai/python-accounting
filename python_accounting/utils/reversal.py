@@ -143,6 +143,7 @@ def reverse_transaction(
         credited=credited,
         compound=compound,
         main_account_amount=abs(main_amount) if compound else Decimal(0),
+        decimal_places=transaction.decimal_places,
         reverses_id=transaction.id,
         entity_id=transaction.entity_id,
     )

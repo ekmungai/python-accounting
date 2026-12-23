@@ -198,7 +198,10 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         rate = Decimal(1 if transaction.exchange_rate is None else transaction.exchange_rate)
         ledger.amount = amount
         ledger.rate = rate
-        ledger.local_amount = money_quantize(Decimal(amount) * rate)
+        reporting = transaction.entity.currency
+        ledger.local_amount = money_quantize(
+            Decimal(amount) * rate, reporting.decimal_places if reporting else None
+        )
 
     @staticmethod
     def _make_compound_ledgers(
@@ -273,17 +276,13 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _post_simple(session, transaction: Transaction) -> None:
-        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
-            line_tax_amounts_for_items,
-        )
-
-        lines = list(transaction.line_items)
-        _, tax_amounts = line_tax_amounts_for_items(lines)
+        # pylint: disable-next=protected-access
+        (_, tax_amounts), lines = transaction._line_tax_amounts()
         tax_by_line = {
             id(line_item): amount for line_item, amount in zip(lines, tax_amounts)
         }
         for line_item in lines:
-            amount = line_item.amount * line_item.quantity
+            amount = transaction.line_amount(line_item)
             post, folio = Ledger._transaction_ledgers(transaction)
             post.transaction_id = folio.transaction_id = transaction.id
             post.currency_id = folio.currency_id = transaction.currency_id

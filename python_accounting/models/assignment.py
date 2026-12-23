@@ -133,12 +133,14 @@ class Assignment(IsolatingMixin, Base):
         # up the document: it takes what is left of the document's stored local amount,
         # so the rounding of the document's Ledger rows is cleared with it.
         rate = Assignment._rate(document)
+        reporting = document.entity.currency
+        places = reporting.decimal_places if reporting else None
         amount = _as_decimal(self.amount)
         used = [_as_decimal(other.amount) for other in others]
         if sum(used) + amount != _as_decimal(document.amount):
-            return money_quantize(amount * rate)
+            return money_quantize(amount * rate, places)
         return _as_decimal(local_total) - sum(
-            (money_quantize(other * rate) for other in used), Decimal(0)
+            (money_quantize(other * rate, places) for other in used), Decimal(0)
         )
 
     def _difference(self, session, transaction, assigned) -> Decimal:

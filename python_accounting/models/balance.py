@@ -204,7 +204,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             raise InvalidExchangeRateError("the rate must be greater than 0.")
         if self.amount is not None:
             self.local_amount = money_quantize(
-                Decimal(self.amount) * Decimal(self.exchange_rate)
+                Decimal(self.amount) * Decimal(self.exchange_rate),
+                entity.currency.decimal_places if entity.currency else None,
             )
 
     def _check_period_open(self, session, reporting_period) -> None:
