@@ -537,6 +537,20 @@ for change in period.status_changes(session):
 
 `YearEnd` in `python_accounting.utils.year_end` closes a year: it carries the balances into the next Reporting Period and adds the profit to retained earnings. See [Closing the year](docs/year_end.md).
 
+### Who did what
+
+Tell the session which `User` it acts for, and the library records it:
+
+```python
+session.user = user  # saved already, usually the one signed in to your application
+
+sale.post(session)
+session.commit()
+print(sale.created_by, sale.posted_by)
+```
+
+Transactions keep who recorded and who posted them, deleted records who deleted them (`record.history[-1].recycled_by`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
+
 ### Rounding
 
 Amounts are rounded half up to 4 decimal places unless their Currency has `decimal_places` set. Set it so that everything posted is an amount that can be paid:
@@ -735,7 +749,7 @@ FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
-Reversals add a column to `transaction`, closing a year adds one to `balance`, rounding by currency adds one to `currency` and to `transaction`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
+Reversals add a column to `transaction`, closing a year adds one to `balance`, rounding by currency adds one to `currency` and to `transaction`, recording Users adds them to `transaction` and `recycled`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
 
 ```sql
 -- PostgreSQL
@@ -744,11 +758,19 @@ ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE REFERENCES transac
 ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
 ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
+ALTER TABLE transaction ADD COLUMN created_by_id INTEGER REFERENCES "user"(id);
+ALTER TABLE transaction ADD COLUMN posted_by_id INTEGER REFERENCES "user"(id);
+ALTER TABLE recycled ADD COLUMN recycled_by_id INTEGER REFERENCES "user"(id);
 
 -- MySQL and MariaDB
 ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
 ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
+ALTER TABLE transaction
+  ADD COLUMN created_by_id INTEGER, ADD FOREIGN KEY (created_by_id) REFERENCES user(id),
+  ADD COLUMN posted_by_id INTEGER, ADD FOREIGN KEY (posted_by_id) REFERENCES user(id);
+ALTER TABLE recycled
+  ADD COLUMN recycled_by_id INTEGER, ADD FOREIGN KEY (recycled_by_id) REFERENCES user(id);
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```

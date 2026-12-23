@@ -152,6 +152,8 @@ def reverse_transaction(
     for line in lines:
         reversal.line_items.add(line)
     session.flush()
+    reversal.posted_by_id = session.user_id
+    session.flush()
     Ledger.post_reversal(session, transaction, reversal)
     session.expire(reversal, ["ledgers"])
     _clear(session, transaction, reversal)

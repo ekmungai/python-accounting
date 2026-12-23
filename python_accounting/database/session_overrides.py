@@ -15,15 +15,36 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update, inspect
 from sqlalchemy.orm import Mapped
 
-from python_accounting.models import Recycled, Entity, Assignment, Ledger
+from python_accounting.models import Recycled, Entity, Assignment, Ledger, User
 from python_accounting.models.assignment import PENDING_EXCHANGE_DIFFERENCES
-from python_accounting.exceptions import SessionEntityError
+from python_accounting.exceptions import SessionEntityError, UnsavedUserError
 
 
 class SessionOverridesMixin:
     """
     Session overrides class.
     """
+
+    user: User = None
+    """
+    (`User`, optional): The User the session acts for. Set it to have the Transactions that
+    are recorded and posted, the records deleted and the Reporting Periods whose status
+    changes carry the User's id.
+    """
+
+    @property
+    def user_id(self) -> int:
+        """
+        The id of the User the session acts for, None if it has none.
+
+        Raises:
+            UnsavedUserError: If the User is not saved yet.
+        """
+        if self.user is None:
+            return None
+        if self.user.id is None:
+            raise UnsavedUserError
+        return self.user.id
 
     def get(self, model, primary_key, **kwargs) -> Mapped["Base"]:
         """
@@ -101,7 +122,11 @@ class SessionOverridesMixin:
         # The id is set too: adding the record to the session can autoflush it before the
         # relationship would.
         instance.history.append(
-            Recycled(recycled_id=instance.id, entity_id=self.entity.id)
+            Recycled(
+                recycled_id=instance.id,
+                recycled_by_id=self.user_id,
+                entity_id=self.entity.id,
+            )
         )
         self.flush()
         return True

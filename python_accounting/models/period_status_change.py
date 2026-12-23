@@ -39,12 +39,16 @@ class PeriodStatusChange(IsolatingMixin, Base):
     """(ReportingPeriod.Status): The status after the change."""
     reason: Mapped[str] = mapped_column(String(1000), nullable=True)
     """(`str`, optional): Why the status was changed."""
+    changed_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that changed it."""
 
     # relationships
     reporting_period: Mapped["ReportingPeriod"] = relationship(
         foreign_keys=[reporting_period_id]
     )
     """(ReportingPeriod): The Reporting Period whose status changed."""
+    changed_by: Mapped["User"] = relationship(foreign_keys=[changed_by_id])
+    """(`User`, optional): The User of the session that changed it."""
 
     def __repr__(self) -> str:
         return (

@@ -113,6 +113,10 @@ class Transaction(IsolatingMixin, Recyclable):
     )
     """(`int`, optional): The id of the posted Transaction that this Journal Entry reverses.
     Set by `reverse`, and unique, so a Transaction is reversed at most once."""
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that recorded the Transaction."""
+    posted_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that posted the Transaction."""
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
     """(int): The id of the Account model to which Transaction amounts are to be posted."""
 
@@ -121,6 +125,10 @@ class Transaction(IsolatingMixin, Recyclable):
     """(Currency): The Currency associated with the Transaction."""
     account: Mapped["Account"] = relationship(foreign_keys=[account_id])
     """(Account): The Account model to which Transaction amounts are to be posted."""
+    created_by: Mapped["User"] = relationship(foreign_keys=[created_by_id])
+    """(`User`, optional): The User of the session that recorded the Transaction."""
+    posted_by: Mapped["User"] = relationship(foreign_keys=[posted_by_id])
+    """(`User`, optional): The User of the session that posted the Transaction."""
     line_items: Mapped[Set["LineItem"]] = relationship(
         back_populates="transaction",
         primaryjoin="Transaction.id==LineItem.transaction_id",
@@ -424,6 +432,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 self.currency_id,
                 self.transaction_date,
             )
+        self.posted_by_id = session.user_id
         session.flush()
         Ledger.post(session, self)
 
@@ -520,6 +529,12 @@ class Transaction(IsolatingMixin, Recyclable):
         if self.is_posted:
             raise PostedTransactionError("A Posted Transaction cannot be modified.")
 
+        # Always those of the session, whatever the Transaction was given.
+        self.created_by_id = (
+            session.user_id
+            if self.id is None
+            else self.stored_value(session, "created_by_id")
+        )
         account = self._get_main_account(session)
 
         reporting_period = ReportingPeriod.get_period(

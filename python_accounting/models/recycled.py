@@ -22,6 +22,8 @@ class Recycled(IsolatingMixin, Base):
 
     recycled_id: Mapped[int] = mapped_column(ForeignKey("recyclable.id"))
     """(int): The id of the model that has been recycled."""
+    recycled_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that deleted the model."""
     restored_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=True)
     """(`datetime`, optional): The time the model was restored."""
 
@@ -30,6 +32,9 @@ class Recycled(IsolatingMixin, Base):
         cascade="all,delete", back_populates="history"
     )
     """(Recyclable): The model that was recycled/restored."""
+
+    recycled_by: Mapped["User"] = relationship(foreign_keys=[recycled_by_id])
+    """(`User`, optional): The User of the session that deleted the model."""
 
     def __repr__(self) -> str:
         return "<{}> {}{}{}".format(  # pylint: disable=consider-using-f-string

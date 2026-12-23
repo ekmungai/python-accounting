@@ -133,6 +133,12 @@
 
 ### Added
 
+- A record of who did what. Set `session.user` to a saved `User`, and
+  Transactions keep who recorded them (`created_by`) and who posted
+  them (`posted_by`), deleted records who deleted them
+  (`Recycled.recycled_by`), and changes of a Reporting Period's status
+  who made them (`changed_by`). Without it nothing is recorded, as
+  before. New columns on `transaction` and `recycled`; see the README.
 - `Currency.decimal_places`, the decimal places that amounts in the
   currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
   and converted amounts posted from then on are rounded to it, half

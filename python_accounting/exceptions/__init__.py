@@ -759,3 +759,11 @@ class FloatAmountError(AccountingExeption):
             "Use int, str, or Decimal instead."
         )
         super().__init__()
+
+
+class UnsavedUserError(AccountingExeption):
+    """The User a session acts for must be saved, to have an id to record."""
+
+    def __init__(self) -> None:
+        self.message = "Save the User before setting it as the session's user."
+        super().__init__()
