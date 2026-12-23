@@ -14,9 +14,13 @@ Categorization, Transaction assignment, Opening Balances and Taxation. Each Ledg
 fields and the hash of the Ledger before it. By default (`chain = "legacy"`) that is the record whose id is
 one less; with the opt-in `chain = "entity"` under `[hashing]` it is the previous Ledger of the same Entity,
 whose id each Ledger also records. The chain is a detection mechanism, not a write barrier: a change made
-directly in the database is possible, and it is only reported when a check is run explicitly. Someone who
-knows the salt can recompute a changed row's hash, which its successor then reports, but not when the row is
-its chain's last, so set your own salt rather than the demonstration value in `config.toml`. Run
+directly in the database is possible, and it is only reported when a check is run explicitly. Unless the
+hashes are keyed, the salt only starts the chain, so someone who can write to the database can change a row
+and recompute the hashes after it without knowing the salt; the chain catches changes that were not
+recomputed, not a determined rewrite. With `keyed = true` under `[hashing]` every hash is an HMAC keyed
+with the salt, so recomputing any hash needs the salt, which the database does not hold. Set your own salt
+rather than the demonstration value in `config.toml` all the same, so the first record of each chain cannot
+be forged either. See Configuration below for what the hashes do and do not prove. Run
 `verify_ledger(session)` from `python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
 every read or commit. It returns one mismatch per bad Ledger, naming the Ledger id, the Entity, and the
 expected versus stored hash, and flags NULL hashes and broken predecessor links; an empty list means the
@@ -98,7 +102,9 @@ with get_session(engine, entity_id=entity.id) as request_session:
 
 The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
 
-An Entity reports in one currency unless `multi_currency` is set on it. While it is not set, creating an Account in a currency other than the reporting currency is refused, and the reports refuse to add accounts in different currencies together. There is no conversion: amounts in another currency belong to an Entity that reports in that currency, or to a multi-currency Entity whose reports still refuse mixed sums.
+**Entity isolation is a convenience for trusted code, not a security boundary.** A session is bound to one Entity, and its queries are confined to that Entity's records, so ordinary application code does not mix two Entities' books by accident. It does not stop code that sets out to cross the line: `ignore_isolation` is available to any caller, statements on a table such as `update(Account.__table__)` are not filtered, and a plain SQLAlchemy Session bypasses the library's isolation, validation and Ledger hashing altogether. If untrusted code or tenants must be kept apart, enforce that outside the library, for example with separate databases or database-level permissions, and treat anyone who can write to the database as able to change the books.
+
+An Entity reports in one currency, its reporting currency. With `multi_currency` set it can also hold Accounts in other currencies: amounts are converted to the reporting currency at the Exchange Rate in force, every Ledger row keeps both amounts, and the reports add the converted amounts, so they add like with like. See Foreign currencies below. While `multi_currency` is not set, creating an Account in a currency other than the reporting currency is refused. An Entity with no reporting currency set converts nothing, and its reports refuse to add accounts in different currencies together.
 
 Next we'll setup the chart of Accounts.
 
