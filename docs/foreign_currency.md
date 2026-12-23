@@ -163,4 +163,4 @@ print(bank_account.closing_balance(session, april_15, local=True)) # 125
 print(exchange_account.closing_balance(session, april_15)) # -15
 ```
 
-The financial statements add amounts in the reporting currency. The gain is on the Exchange Differences Account, a line of its own among non-operating revenues.
+The financial statements add amounts in the reporting currency. The gain is on the Exchange Differences Account, a line of its own under Other Income on the Income Statement.
