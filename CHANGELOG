@@ -158,6 +158,12 @@
   with no Ledgers. `all()` of an empty list previously reported it
   secure, although there was nothing to verify.
 
+- A Transaction saved in one session can be edited or posted from
+  another. Every type but the Journal Entry failed with
+  `AttributeError`, because its Account rules were set when it was
+  constructed and not when it was loaded. Contra Entries loaded from
+  the database now refuse taxed Line Items too.
+
 ### Changed
 
 - The test suite uses `hypothesis` for property tests of the rounding;
