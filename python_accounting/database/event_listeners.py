@@ -1,5 +1,5 @@
 # database/event_listeners.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -10,12 +10,12 @@ This mixin provides logic for handling events in sqlalchemy's orm lifecycle
 that are relevant to accounting.
 
 """
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy.orm.session import Session
-from sqlalchemy import event, orm, and_, update
+from sqlalchemy import event, orm, and_, update, inspect
 
 from python_accounting.models import (
+    Base,
     Entity,
     Recyclable,
     Transaction,
@@ -25,6 +25,7 @@ from python_accounting.models import (
 )
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import MissingEntityError
+from python_accounting.config import config
 
 
 def _filter_options(execute_state, option) -> bool:
@@ -36,18 +37,50 @@ def _filter_options(execute_state, option) -> bool:
     )
 
 
+def _locks_before_every_insert(session) -> bool:
+    # MySQL and MariaDB take a shared lock on the parent row when checking a foreign key.
+    return session.get_bind().dialect.name in ("mysql", "mariadb")
+
+
 # pylint: disable=too-few-public-methods
 class EventListenersMixin:
     """
     Event Listeners class.
+
+    The session listeners are registered on the accounting session class by
+    `register_listeners`, so that other sessions in the same application are not affected.
+    That boundary now covers the hash assignment and the timestamp
+    refresh as well: both are session events on AccountingSession only,
+    so a plain SQLAlchemy Session inserting a Ledger gets no hash and
+    no `updated_at` refresh. (The `created_at` / `updated_at` column
+    defaults are mapping-level, not listeners, so a plain Session
+    still gets creation timestamps from them.)
     """
 
-    @event.listens_for(Session, "do_orm_execute")
     def _add_filtering_criteria(  # pylint: disable=no-self-argument
         execute_state,
     ) -> None:
-        # Recycling filter
-        if _filter_options(execute_state, "include_deleted"):
+        # Bulk UPDATE and DELETE through the session keep the Entity
+        # filter below, so they can only change the session Entity's
+        # rows. They skip only the soft-delete (recycling) filter:
+        # deleted_at lives on the recyclable table, so adding that
+        # filter would produce a multi-table DELETE SQLite cannot
+        # execute, and bulk DML therefore also changes soft-deleted
+        # rows of the session's Entity. DML carries no
+        # column_descriptions; its target is in entity_description.
+        # Loader criteria only apply to ORM statements: DML on a table,
+        # such as update(Account.__table__), is not filtered, as a
+        # select of a table is not. A bulk DELETE of a joined-table
+        # model deletes the model's own row only, leaving its
+        # recyclable row.
+        is_dml = execute_state.is_update or execute_state.is_delete
+        if not is_dml and not hasattr(
+            execute_state.statement, "column_descriptions"
+        ):
+            return
+
+        # Recycling filter (SELECT-like statements only, see above)
+        if not is_dml and _filter_options(execute_state, "include_deleted"):
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
                     Recyclable,
@@ -62,10 +95,11 @@ class EventListenersMixin:
             )
 
         # Entity filter
-        if (
-            _filter_options(execute_state, "ignore_isolation")
-            and execute_state.statement.column_descriptions[0]["type"] is not Entity
-        ):
+        if is_dml:
+            target = execute_state.statement.entity_description.get("type")
+        else:
+            target = execute_state.statement.column_descriptions[0]["type"]
+        if _filter_options(execute_state, "ignore_isolation") and target is not Entity:
             session_entity_id = execute_state.session.entity.id
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
@@ -75,8 +109,11 @@ class EventListenersMixin:
                 )
             )
 
-    @event.listens_for(Session, "transient_to_pending")
     def _set_session_entity(self, object_) -> None:
+        # An Entity added in a transaction that was rolled back is transient again, and its
+        # Reporting Period is gone, so the next record added chooses the Entity afresh.
+        if getattr(self, "entity", None) is not None and inspect(self.entity).transient:
+            self.entity = None
         if not hasattr(self, "entity") or self.entity is None:
             if isinstance(object_, Entity):
                 self.entity = object_
@@ -92,7 +129,6 @@ class EventListenersMixin:
         ):
             self._set_reporting_period()
 
-    @event.listens_for(Session, "transient_to_pending")
     def _set_object_index(self, object_) -> None:
         if (isinstance(object_, (Account, Transaction))) and object_.id is None:
             object_.session_index = (
@@ -115,18 +151,126 @@ class EventListenersMixin:
                 )
             )
 
-    @event.listens_for(Ledger, "after_insert")
-    def _set_ledger_hash(  # pylint: disable=no-self-argument
-        mapper, connection, target
-    ):
-        connection.execute(
-            update(Ledger)
-            .where(Ledger.id == target.id)
-            .values(hash=target.get_hash(connection))
-        )
+    def _refresh_updated_at(self, _, __) -> None:
+        # Session-scoped replacement for the old mapper-global
+        # before_update listener in models/base.py: only objects the
+        # accounting session is flushing get a refreshed timestamp.
+        # A column onupdate is not enough: for models that inherit
+        # from Recyclable, `updated_at` is on the recyclable table,
+        # which is not updated when only the model's own columns
+        # change.
+        for model in list(self.dirty):
+            if isinstance(model, Base):
+                model.updated_at = datetime.now(timezone.utc)
 
-    @event.listens_for(Session, "before_flush")
+    def _set_ledger_hashes(self, flush_context) -> None:
+        # Session-scoped replacement for the old mapper-global
+        # Ledger after_insert listener: the hash is computed in
+        # after_flush, where the INSERTs have run and the row ids are
+        # assigned, and the hash UPDATEs are emitted in the same flush
+        # and transaction, so no other transaction ever sees a NULL
+        # hash. Ledgers are hashed in id order so each row's
+        # predecessor hash is already stored when its own hash is
+        # computed. The predecessor's id is stored alongside the
+        # hash, so the verification walk follows the recorded link.
+        # Only new Ledgers are hashed here: a posted Ledger keeps
+        # its hash, and an edit through the library fails
+        # verification instead of being re-signed.
+        # pylint: disable=unused-argument
+        ledgers = [model for model in self.new if isinstance(model, Ledger)]
+        if not ledgers:
+            return
+        connection = self.connection()
+        for ledger in sorted(ledgers, key=lambda row: row.id):
+            # The predecessor is read with a locking read (#56), so
+            # under the entity chain it is the latest committed
+            # record whatever this transaction's snapshot; its id is
+            # stored alongside the hash from that same read.
+            previous = ledger.get_predecessor(connection, locking=True)
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.id == ledger.id)
+                .values(
+                    hash=ledger.get_hash(connection, previous=previous),
+                    previous_hash_id=previous.id if previous else None,
+                )
+            )
+
+    def _lock_entities(self, _, __) -> None:
+        # Numbering: a new Transaction is numbered from the highest number its Entity has used
+        # (Transaction._transaction_no). Two sessions numbering at once would both pick the same
+        # one (#58), so the Entity of every Transaction about to be numbered is locked first,
+        # whatever the hash chain. This listener runs before validation, which numbers them.
+        #
+        # Hashing: with the entity chain, a Ledger record hashes from the previous Ledger record of
+        # its Entity. Two sessions posting for the same Entity at once would each miss the other's
+        # uncommitted records, so their hashes would link to the wrong predecessors. Before any new
+        # Ledger record is inserted (and its id allocated), each of their Entities' rows is locked
+        # until the transaction ends, so posting for an Entity is serialised.
+        #
+        # The lock is a no-op UPDATE rather than SELECT ... FOR UPDATE: under PostgreSQL's
+        # REPEATABLE READ and SERIALIZABLE, a session that waited for another to commit then
+        # fails with a serialization error instead of hashing from its older snapshot.
+        #
+        # On MySQL, inserting any record of an Entity takes a shared lock on the Entity's row
+        # (InnoDB's foreign key check), held until the transaction ends. Two sessions holding it
+        # would deadlock when both then asked for the exclusive lock to post, so there the lock
+        # is taken before the first record of the Entity is inserted, not just before a Ledger.
+        entity_ids = {
+            model.entity_id
+            for model in list(self.new) + list(self.dirty)
+            if isinstance(model, Transaction)
+            and not model.transaction_no
+            and model.entity_id is not None
+        }
+        if config.hashing.get("chain", "legacy") == "entity":
+            every_insert = _locks_before_every_insert(self)
+            entity_ids |= {
+                model.entity_id
+                for model in self.new
+                if (isinstance(model, Ledger) or every_insert)
+                and isinstance(model, IsolatingMixin)
+                and model.entity_id is not None
+            }
+        if not entity_ids:
+            return
+        connection = self.connection()
+        table = Entity.__table__
+        for entity_id in sorted(entity_ids):  # a fixed order, so two sessions can't deadlock
+            connection.execute(
+                update(table).where(table.c.id == entity_id).values(name=table.c.name)
+            )
+
     def _validate_model(self, _, __) -> None:
         for model in list(self.new) + list(self.dirty):
             if hasattr(model, "validate"):
                 model.validate(self)
+
+
+def register_listeners(session_class) -> None:
+    """
+    Registers the accounting session listeners on the given session class only.
+
+    Args:
+        session_class: The accounting session class.
+
+    Returns:
+        None
+    """
+    # pylint: disable=protected-access
+    event.listen(
+        session_class, "do_orm_execute", EventListenersMixin._add_filtering_criteria
+    )
+    event.listen(
+        session_class, "transient_to_pending", EventListenersMixin._set_session_entity
+    )
+    event.listen(
+        session_class, "transient_to_pending", EventListenersMixin._set_object_index
+    )
+    # The Entity locks come first: validation numbers new Transactions under them.
+    event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)
+    event.listen(session_class, "before_flush", EventListenersMixin._validate_model)
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._refresh_updated_at
+    )
+    event.listen(session_class, "after_flush", EventListenersMixin._set_ledger_hashes)

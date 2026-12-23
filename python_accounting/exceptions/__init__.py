@@ -1,5 +1,5 @@
 # exceptions/__init__.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -425,4 +425,231 @@ class MixedAssignmentError(AccountingExeption):
 
     def __init__(self, previous: str, current: str) -> None:
         self.message = f"A Transaction that has been {previous} cannot be {current}."
+        super().__init__()
+
+
+class UnverifiedLedgersError(AccountingExeption):
+    """
+    Some Ledger records fail verification under the hash chain they are said to be hashed
+    with, so re-hashing them would approve whatever changed them.
+
+    Args:
+        ledger_ids (list): The ids of the Ledger records that fail verification.
+        chain (str): The chain they were checked under.
+    """
+
+    def __init__(self, ledger_ids: list, chain: str, shown: int = 20) -> None:
+        self.ledger_ids = ledger_ids
+        listed = ", ".join(str(ledger_id) for ledger_id in ledger_ids[:shown])
+        more = f" and {len(ledger_ids) - shown} more" if len(ledger_ids) > shown else ""
+        self.message = (
+            f"{len(ledger_ids)} Ledger records fail verification under the '{chain}' chain"
+            f" (ids {listed}{more}). Nothing was re-hashed."
+        )
+        super().__init__()
+
+
+class MixedCurrencyError(AccountingExeption):
+    """
+    Accounts in different currencies cannot be summed without conversion.
+
+    Args:
+        currencies (list): The currency codes that would have been summed.
+    """
+
+    def __init__(self, currencies) -> None:
+        self.message = (
+            "Cannot sum accounts in different currencies: "
+            + ", ".join(sorted(currencies))
+            + ". Convert the accounts to a single reporting currency first."
+        )
+        super().__init__()
+
+
+class ForeignCurrencyAccountError(AccountingExeption):
+    """
+    An Account in a currency other than the Entity's reporting currency
+    cannot be created while the Entity is not multi-currency (M10).
+
+    Args:
+        entity_name (str): The name of the Entity.
+        reporting_currency (str): The code of the Entity's reporting
+            currency.
+        account_currency (str): The code of the currency the Account
+            was being created in.
+    """
+
+    def __init__(self, entity_name, reporting_currency, account_currency) -> None:
+        self.message = (
+            f"{entity_name} reports in {reporting_currency} and is not "
+            f"multi-currency, so an Account in {account_currency} cannot "
+            "be created for it. Set multi_currency on the Entity to allow "
+            "Accounts in other currencies."
+        )
+        super().__init__()
+
+
+class MissingExchangeRateError(AccountingExeption):
+    """
+    No Exchange Rate is in force for a currency on the date it is needed.
+
+    Args:
+        currency (str): The code of the currency.
+        date (datetime): The date the rate was needed for.
+    """
+
+    def __init__(self, currency, date) -> None:
+        self.message = (
+            f"No Exchange Rate for {currency} is in force on {date:%Y-%m-%d}. "
+            "Add one that covers the date, or set the rate on the "
+            "Transaction or Balance itself."
+        )
+        super().__init__()
+
+
+class InvalidExchangeRateError(AccountingExeption):
+    """
+    An exchange rate that cannot be used.
+
+    Args:
+        reason (str): Why the rate cannot be used.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid exchange rate: {reason}"
+        super().__init__()
+
+
+class OverlappingExchangeRateError(AccountingExeption):
+    """
+    Two Exchange Rates for the same currency are in force on the same date.
+
+    Args:
+        currency (str): The code of the currency.
+    """
+
+    def __init__(self, currency) -> None:
+        self.message = (
+            f"An Exchange Rate for {currency} is already in force for part of "
+            "this period. Close the existing rate with valid_to first."
+        )
+        super().__init__()
+
+
+class TransactionCurrencyError(AccountingExeption):
+    """
+    A Line Item Account is in neither the Transaction's currency nor the
+    Entity's reporting currency.
+
+    Its amounts could not be added to the Account's balance in its own
+    currency, so the Transaction is refused.
+
+    Args:
+        account (str): The name of the Account.
+        currency (str): The code of the Account's currency.
+        allowed (list): The codes of the currencies allowed.
+    """
+
+    def __init__(self, account, currency, allowed) -> None:
+        self.message = (
+            f"{account} is in {currency}, so it cannot be used in this "
+            f"Transaction, which allows Accounts in {' or '.join(allowed)} only."
+        )
+        super().__init__()
+
+
+class MissingExchangeDifferencesAccountError(AccountingExeption):
+    """
+    An exchange difference has to be posted, but the Entity has no account for it.
+
+    Args:
+        entity (str): The name of the Entity.
+    """
+
+    def __init__(self, entity) -> None:
+        self.message = (
+            f"{entity} has no exchange differences Account. Set "
+            "exchange_differences_account_id on the Entity to a Non Operating "
+            "Revenue Account in its reporting currency."
+        )
+        super().__init__()
+
+
+class InvalidExchangeDifferencesAccountError(AccountingExeption):
+    """
+    The Entity's exchange differences Account cannot take exchange differences.
+
+    Args:
+        reason (str): Why the Account cannot be used.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid exchange differences Account: {reason}"
+        super().__init__()
+
+
+class InvalidAssignmentCurrencyError(AccountingExeption):
+    """
+    A Transaction in a currency other than its Account's cannot be assigned or cleared.
+
+    Such a Transaction, an exchange difference for example, changes only the Account's
+    balance in the reporting currency, so there is nothing in the Account's currency for an
+    Assignment to match.
+    """
+
+    def __init__(self) -> None:
+        self.message = (
+            "Only Transactions in their Account's currency can be assigned or cleared."
+        )
+        super().__init__()
+
+
+class PostedExchangeDifferenceError(AccountingExeption):
+    """
+    An Assignment whose exchange difference has been posted cannot be changed or deleted.
+    """
+
+    def __init__(self) -> None:
+        self.message = (
+            "The exchange difference of this Assignment has been posted, so the "
+            "Assignment cannot be changed or deleted."
+        )
+        super().__init__()
+
+
+class ExchangeDifferenceDateError(AccountingExeption):
+    """
+    An Assignment's exchange difference cannot be posted on the Assignment's date.
+
+    Args:
+        date (datetime): The Assignment date.
+        reason (str): Why a Journal Entry cannot be recorded on it.
+    """
+
+    def __init__(self, date, reason) -> None:
+        self.message = (
+            f"The exchange difference of this Assignment cannot be posted on {date}, "
+            f"because {reason}. Date the Assignment in an open Reporting Period."
+        )
+        super().__init__()
+
+
+class FloatAmountError(AccountingExeption):
+    """
+    A float was passed where a Decimal amount, quantity, or rate was
+    expected. A financial library must not guess what a binary float
+    meant: Decimal(float) would carry the exact binary expansion into
+    the money value, so floats are rejected at the validation boundary
+    instead of being coerced silently. Use int, str, or Decimal.
+
+    Args:
+        classname (DeclarativeBase): The model in question.
+        attribute: The model attribute that must not be a float.
+    """
+
+    def __init__(self, classname, attribute="amount") -> None:
+        self.message = (
+            f"{classname} {attribute} cannot be a float. "
+            "Use int, str, or Decimal instead."
+        )
         super().__init__()

@@ -10,12 +10,18 @@ on:
   pull_request:
     branches:
       - main
+  # New advisories can make a previously clean lockfile vulnerable
+  # without any code change, so the audit job also runs weekly. The
+  # other jobs skip the scheduled run.
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -27,7 +33,132 @@ jobs:
         python-version: "3.12"
     - name: Install dependencies
       run: |
-        pipx install poetry
+        pipx install poetry==2.5.2
+        poetry install
+    - name: Lint with pylint
+      run: |
+        poetry run pylint ./python_accounting
+        # Tests and the Sphinx config are linted with test-appropriate
+        # checks disabled: duplicated setup blocks, missing docstrings,
+        # long test functions, fixture name shadowing, deliberate
+        # `type(...) is ...` assertions, and Sphinx's lowercase config
+        # names in docs/conf.py. The library itself is linted with the
+        # full default set above.
+        poetry run pylint ./tests ./docs/conf.py --disable=duplicate-code,missing-module-docstring,missing-class-docstring,missing-function-docstring,too-many-arguments,too-many-locals,too-many-statements,too-many-positional-arguments,too-many-lines,redefined-outer-name,singleton-comparison,unidiomatic-typecheck,invalid-name,redefined-builtin
+    - name: Test with pytest
+      run: |
+        poetry run pytest -v --cov=python_accounting --cov-report=term-missing --cov-fail-under=95
+
+  # Audit the locked dependency set for known vulnerabilities. The
+  # export covers every dependency group. pip-audit has no severity
+  # threshold flag, so this job fails on any finding; that is stricter
+  # than a high/critical-only gate and matches the M14 target of
+  # 0 findings. The job runs on Python 3.13 because that is the
+  # oldest Python whose Sphinx (9.2) allows docutils 0.23, the
+  # release fixing CVE-2026-144963 and CVE-2026-144966; Sphinx for
+  # 3.11 and 3.12 caps docutils below 0.23, so the docs toolchain
+  # on those Pythons cannot reach the fixed docutils yet. docutils
+  # is a docs-only dependency and is not installed with the library.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"
+    - name: Audit locked dependencies
+      run: |
+        pipx install poetry==2.5.2
+        pipx inject poetry poetry-plugin-export
+        poetry export -f requirements.txt --output requirements.txt --without-hashes --all-groups
+        pip install pip-audit
+        pip-audit -r requirements.txt
+
+  # Secret scan with the same tool the live verification used, which
+  # reported 0 leaks over 107 commits.
+  secret-scan:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: gitleaks/gitleaks-action@v3
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Live-database jobs: the same suite against MySQL and Postgres
+  # service containers. The engine fixture reads the database URL from
+  # PYTHON_ACCOUNTING_TEST_DATABASE_URL when set (falling back to SQLite), and the URL must
+  # point at the scratch database the service container provides.
+  live-mysql:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: accounting_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+
+    env:
+      PYTHON_ACCOUNTING_TEST_DATABASE_URL: mysql+mysqldb://root:root@127.0.0.1:3306/accounting_test
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - name: Install system build prerequisites
+      run: sudo apt-get update && sudo apt-get install -y gcc pkg-config python3-dev default-libmysqlclient-dev
+    - name: Install dependencies
+      run: |
+        pipx install poetry==2.5.2
+        poetry install
+    - name: Test with pytest
+      run: |
+        poetry run pytest -v
+
+  live-postgres:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: accounting_test
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+
+    env:
+      PYTHON_ACCOUNTING_TEST_DATABASE_URL: postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/accounting_test
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - name: Install system build prerequisites
+      run: sudo apt-get update && sudo apt-get install -y gcc pkg-config python3-dev libpq-dev
+    - name: Install dependencies
+      run: |
+        pipx install poetry==2.5.2
         poetry install
     - name: Test with pytest
       run: |

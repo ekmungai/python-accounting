@@ -1,5 +1,12 @@
-import pytest
+# tests/test_balance.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from python_accounting.models import (
@@ -71,7 +78,10 @@ def test_balance_validation(session, entity, currency):
         session.commit()
     assert (
         str(e.value)
-        == """Transaction date must be earlier than the first day of the Balance's Reporting Period."""
+        == (
+            "Transaction date must be earlier than the first day of the Balance's"
+            " Reporting Period."
+        )
     )
 
     balance.transaction_date = datetime.now() - relativedelta(years=1)
@@ -286,7 +296,8 @@ def test_opening_trial_balance(session, entity, currency):
     opening_trial_balance = Balance.opening_trial_balance(session)
 
     assert opening_trial_balance["debits"] == 90
-    assert opening_trial_balance["credits"] == -90
+    # L11: the credit total is returned as a positive total (90, not -90).
+    assert opening_trial_balance["credits"] == 90
     assert opening_trial_balance["accounts"] == [account1, account2]
 
 
@@ -363,4 +374,3 @@ def test_edited_balance_date_is_checked_against_its_own_period(session, freeze_t
     balance.transaction_date = datetime(datetime.now().year - 1, 3, 1)
     with pytest.raises(InvalidBalanceDateError):
         session.commit()
-

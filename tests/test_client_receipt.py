@@ -1,6 +1,13 @@
-import pytest
+# tests/test_client_receipt.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
-from python_accounting.models import Account, Tax, LineItem, Balance
+import pytest
+from python_accounting.models import Account, LineItem, Balance
 from python_accounting.transactions import ClientReceipt
 from python_accounting.exceptions import (
     InvalidMainAccountError,
@@ -49,6 +56,8 @@ def test_client_receipt_ledgers(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # Line Item entries
     assert transaction.ledgers[0].post_account_id == account1.id

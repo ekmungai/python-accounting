@@ -1,5 +1,5 @@
 # models/transaction.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -22,8 +22,8 @@ from sqlalchemy import (
     func,
     UniqueConstraint,
     inspect,
+    select,
 )
-from sqlalchemy.types import DECIMAL
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
 from python_accounting.exceptions import (
@@ -34,7 +34,11 @@ from python_accounting.exceptions import (
     MissingLineItemError,
     PostedTransactionError,
     InvalidTransactionTypeError,
+    FloatAmountError,
+    InvalidExchangeRateError,
+    TransactionCurrencyError,
 )
+from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import Recyclable, Account, ReportingPeriod, LineItem
 
 
@@ -67,7 +71,7 @@ class Transaction(IsolatingMixin, Recyclable):
     reference: Mapped[str] = mapped_column(String(255), nullable=True)
     """(`str`, optional): Identifying information about the Transaction."""
     main_account_amount: Mapped[Decimal] = mapped_column(
-        DECIMAL(precision=13, scale=4), default=0
+        amount_type(), default=0
     )
     """
     (`Decimal`, optional): The amount to be posted to the Transaction
@@ -84,7 +88,18 @@ class Transaction(IsolatingMixin, Recyclable):
     can have Line Items on both sides of the double entry.
     """
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
-    """(int): The id of the Currency associated with the Transaction."""
+    """(int): The id of the Currency associated with the Transaction: its main Account's
+    Currency, or, for a Journal Entry, the Entity's reporting Currency if it is set to it,
+    which changes only the reporting Currency balance of its main Account. Its Line Items
+    must then be on Accounts in the reporting Currency."""
+    exchange_rate: Mapped[Decimal] = mapped_column(rate_type(), nullable=True)
+    """
+    (`Decimal`, optional): Reporting Currency units per one unit of the Transaction's
+    Currency. 1 when the Transaction is in the Entity's reporting Currency. Otherwise, when
+    it is not set, it is the Exchange Rate in force on the Transaction date, fixed when the
+    Transaction is posted. It is copied, so later changes to the Exchange Rates do not
+    change a posted Transaction.
+    """
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
     """(int): The id of the Account model to which Transaction amounts are to be posted."""
 
@@ -144,6 +159,23 @@ class Transaction(IsolatingMixin, Recyclable):
             f"Transaction ledgers cannot be {'Removed' if is_remove else 'Added'} manually."
         )
 
+    def _line_tax_amounts(self) -> tuple:
+        """
+        The quantized tax total and per-line tax amounts for this Transaction.
+
+        Tax on every line is computed inside the explicit tax context and
+        quantized to the configured scale with ROUND_HALF_UP (see
+        python_accounting.utils.rounding.line_tax_amounts), so the summary
+        here and the tax ledgers posted by Ledger._post_simple use the same
+        amounts and the lines sum exactly to the total.
+        """
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            line_tax_amounts_for_items,
+        )
+
+        lines = list(self.line_items)
+        return line_tax_amounts_for_items(lines), lines
+
     @property
     def tax(self) -> dict:
         """
@@ -151,33 +183,35 @@ class Transaction(IsolatingMixin, Recyclable):
             - taxes (dict): The taxes applied to the Transaction and their amounts.
             - amount (str): The total tax applied to the Transaction.
         """
+        if not any(line_item.tax_id for line_item in self.line_items):
+            return {"total": Decimal(0), "taxes": {}}
+        (total, amounts), lines = self._line_tax_amounts()
         taxes = {}
-        total = 0
-        for line_item in iter(self.line_items):
-            if line_item.tax_id:
-                if line_item.tax_inclusive:
-                    gross = line_item.amount * line_item.quantity
-                    amount = gross - (gross / (1 + line_item.tax.rate / Decimal("100")))
-                else:
-                    amount = (
-                        line_item.tax.rate * line_item.amount * line_item.quantity / 100
-                    )
-                total += amount
-                if (
-                    line_item.tax.code
-                    in taxes.keys()  # pylint: disable=consider-iterating-dictionary
-                ):
-                    taxes[line_item.tax.code]["amount"] += amount
-                else:
-                    taxes.update(
-                        {
-                            line_item.tax.code: {
-                                "name": line_item.tax.name,
-                                "rate": f"{round(line_item.tax.rate, 2)}%",
-                                "amount": amount,
-                            }
+        for line_item, amount in zip(lines, amounts):
+            if not line_item.tax_id:
+                continue
+            if (
+                line_item.tax.code
+                in taxes.keys()  # pylint: disable=consider-iterating-dictionary
+            ):
+                taxes[line_item.tax.code]["amount"] += amount
+            else:
+                # L4: the rate string is formatted from a Decimal in both
+                # cases, pinned to two decimal places. An int rate of 10
+                # used to render as "10%" while the same rate loaded from
+                # the database as Decimal rendered as "10.00%". The
+                # rounding is the existing round() rendering, unchanged:
+                # only the Decimal conversion is new, so a half-way rate
+                # such as 0.025 still renders exactly as before.
+                taxes.update(
+                    {
+                        line_item.tax.code: {
+                            "name": line_item.tax.name,
+                            "rate": f"{round(Decimal(line_item.tax.rate), 2)}%",
+                            "amount": amount,
                         }
-                    )
+                    }
+                )
         return {"total": total, "taxes": taxes}
 
     @property
@@ -188,16 +222,28 @@ class Transaction(IsolatingMixin, Recyclable):
     @property
     def amount(self) -> Decimal:
         """The amount of the Transaction."""
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
 
-        return sum(
-            l.amount * l.quantity
-            + (
-                (l.amount * l.quantity * l.tax.rate / 100)
-                if l.tax_id and not l.tax_inclusive
-                else 0
+        if not self.line_items:
+            # No line items: Decimal(0), matching the Decimal annotation
+            # (L3). The old int 0 forced callers doing Decimal-only
+            # operations on the result to special-case it.
+            return Decimal(0)
+        (_, amounts), lines = self._line_tax_amounts()
+        tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
+        return money_quantize(
+            sum(
+                l.amount * l.quantity
+                + (
+                    tax_by_line[id(l)]
+                    if l.tax_id and not l.tax_inclusive
+                    else 0
+                )
+                for l in iter(self.line_items)
+                if l.credited != self.credited
             )
-            for l in iter(self.line_items)
-            if l.credited != self.credited
         )
 
     def __repr__(self) -> str:
@@ -210,23 +256,68 @@ class Transaction(IsolatingMixin, Recyclable):
         return account
 
     def _transaction_no(self, session, transaction_type, reporting_period) -> str:
-        next_id = (
-            session.query(Transaction)
-            .filter(Transaction.transaction_type == transaction_type)
-            .filter(Transaction.transaction_date > reporting_period.interval()["start"])
-            .execution_options(include_deleted=True)
-            .filter(Transaction.entity_id == self.entity_id)
-            .count()
-        ) + getattr(self, "session_index", 1)
-
+        # Numbers run per prefix and Reporting Period, e.g. JN01/0001, and are unique per
+        # Entity. The next one follows the highest number in use rather than a count of
+        # Transactions, so a Transaction numbered by hand or moved to another date can't make
+        # the count land on a number that is already taken. The Entity is locked by the
+        # session's before_flush listener, and the read is a locking read, so it sees every
+        # committed number even under MySQL's REPEATABLE READ snapshot (#58).
         prefix = config.transactions["types"][transaction_type.name][
             "transaction_no_prefix"
         ]
-        return f"{prefix}{reporting_period.period_count:02}/{next_id:04}"
+        period_prefix = f"{prefix}{reporting_period.period_count:02}/"
+        numbers = session.scalars(
+            select(Transaction.transaction_no)
+            .where(Transaction.entity_id == self.entity_id)
+            .where(Transaction.transaction_no.startswith(period_prefix, autoescape=True))
+            .order_by(
+                func.length(Transaction.transaction_no).desc(),  # pylint: disable=not-callable
+                Transaction.transaction_no.desc(),
+            )
+            .limit(20)
+            .with_for_update(read=True)
+            .execution_options(include_deleted=True)
+        )
+        last = next(
+            (
+                int(number[len(period_prefix) :])
+                for number in numbers
+                if number[len(period_prefix) :].isdigit()
+            ),
+            0,
+        )
+        return f"{period_prefix}{last + getattr(self, 'session_index', 1):04}"
 
     def is_secure(self, session) -> bool:
-        """Verify that the Transaction's Ledgers have not been tampered with."""
-        return all(l.hash == l.get_hash(session.connection()) for l in self.ledgers)
+        """Verify that the Transaction's Ledgers have not been tampered with.
+
+        An unposted Transaction has no Ledgers and reports False:
+        there is nothing to verify, so it cannot be called secure.
+
+        The Ledgers are queried from the database with the session's
+        Entity isolation ignored, so a Transaction fetched for
+        another Entity is checked on its own Ledgers; the soft-delete
+        filter still applies, as it does to the relationship.
+
+        This is a per-Transaction check: it only sees the Ledgers
+        still attached to this Transaction. A Ledger whose
+        ``transaction_id`` was changed drops out of this check, so
+        a whole-Entity check is ``verify_ledger`` in
+        ``python_accounting.utils.ledger_verification``.
+        """
+        # Local import: Ledger is defined after Transaction in
+        # models/__init__.py, so a module-level import is circular.
+        from python_accounting.models import Ledger  # pylint: disable=import-outside-toplevel
+
+        ledgers = session.scalars(
+            select(Ledger)
+            .where(Ledger.transaction_id == self.id)
+            .execution_options(ignore_isolation=True)
+        ).all()
+        return bool(ledgers) and all(
+            ledger.hash == ledger.get_hash(session.connection())
+            for ledger in ledgers
+        )
 
     def post(self, session) -> None:
         """
@@ -243,6 +334,8 @@ class Transaction(IsolatingMixin, Recyclable):
             None
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+            ExchangeRate,
             Ledger,
         )
 
@@ -250,9 +343,18 @@ class Transaction(IsolatingMixin, Recyclable):
             raise MissingLineItemError
 
         session.flush()
+        self._check_currencies(session)
+        if self.exchange_rate is None:
+            self.exchange_rate = ExchangeRate.get_rate(
+                session,
+                session.get(Entity, self.entity_id),
+                self.currency_id,
+                self.transaction_date,
+            )
+            session.flush()
         Ledger.post(session, self)
 
-    def contribution(self, session, account: Account) -> Decimal:
+    def contribution(self, session, account: Account, local: bool = False) -> Decimal:
         """
         Gets the amount contributed by the account to the transaction total.
 
@@ -260,6 +362,8 @@ class Transaction(IsolatingMixin, Recyclable):
             session (Session): The accounting session to which the Reporting Period
                  belongs.
             account (Account): The Account who's contribution is to be found.
+            local (bool): Whether to give the amount in the Entity's reporting Currency
+                instead of the Transaction's Currency. Defaults to False.
 
         Returns:
             Decimal: The amount posted to the Account by the Transaction.
@@ -270,18 +374,18 @@ class Transaction(IsolatingMixin, Recyclable):
         )
 
         query = (
-            session.query(
-                func.sum(Ledger.amount).label("amount")  # pylint: disable=not-callable
-            )
+            session.query(Ledger.amount_sum(local))
             .filter(Ledger.entity_id == self.entity_id)
             .filter(Ledger.transaction_id == self.id)
-            .filter(Ledger.currency_id == self.currency_id)
             .filter(Ledger.post_account_id == account.id)
         )
+        if not local:
+            query = query.filter(Ledger.currency_id == self.currency_id)
         return (
             query.filter(Ledger.entry_type == Balance.BalanceType.DEBIT).scalar()
             or 0
-            - query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
+        ) - (
+            query.filter(Ledger.entry_type == Balance.BalanceType.CREDIT).scalar()
             or 0
         )
 
@@ -317,7 +421,9 @@ class Transaction(IsolatingMixin, Recyclable):
             session,
             self.transaction_date,
         )
-        self.currency_id = account.currency_id
+        if not self._in_reporting_currency(session):
+            self.currency_id = account.currency_id
+        self._check_exchange_rate(session)
 
         if reporting_period.status == ReportingPeriod.Status.CLOSED:
             raise ClosedReportingPeriodError(reporting_period)
@@ -345,6 +451,75 @@ class Transaction(IsolatingMixin, Recyclable):
         for line_item in self.line_items:
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
+        self._check_currencies(session)
+
+    def _in_reporting_currency(self, session) -> bool:
+        """Whether this is a Journal Entry set in the reporting Currency.
+
+        A Transaction is in its main Account's Currency, except a Journal Entry given
+        the Entity's reporting Currency: it changes only the reporting Currency balance
+        of its main Account, as an exchange difference does, whatever that Account's own
+        Currency. Its Line Items must be on Accounts in the reporting Currency.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
+
+        if self.transaction_type != Transaction.TransactionType.JOURNAL_ENTRY:
+            return False
+        reporting = session.get(Entity, self.entity_id).currency_id
+        return reporting is not None and self.currency_id == reporting
+
+    def _check_exchange_rate(self, session) -> None:
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
+
+        # L2: a float rate is rejected, as a float Tax rate is, rather
+        # than carrying its binary expansion into converted amounts.
+        if isinstance(self.exchange_rate, float):
+            raise FloatAmountError(self.__class__.__name__, "exchange_rate")
+
+        entity = session.get(Entity, self.entity_id)
+        if entity.currency_id is None or self.currency_id == entity.currency_id:
+            # The rate is fixed at posting (to 1 here), not stored now: the main
+            # Account may still change to a foreign one before the Transaction is posted.
+            if self.exchange_rate is not None and Decimal(self.exchange_rate) != 1:
+                raise InvalidExchangeRateError(
+                    "a Transaction in the reporting currency has a rate of 1."
+                )
+        elif self.exchange_rate is not None and Decimal(self.exchange_rate) <= 0:
+            raise InvalidExchangeRateError("the rate must be greater than 0.")
+
+    def _check_currencies(self, session) -> None:
+        """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.
+
+        An Account's balance in its own Currency adds the Ledger amounts posted in that
+        Currency, and its balance in the reporting Currency adds every Ledger's amount in
+        the reporting Currency. An Account in a third Currency would get amounts that count
+        towards neither, so it is refused. Entities with no reporting Currency are not
+        checked, as before.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Currency,
+            Entity,
+        )
+
+        entity = session.get(Entity, self.entity_id)
+        if entity.currency_id is None:
+            return
+        allowed = {self.currency_id, entity.currency_id}
+        for line_item in self.line_items:
+            accounts = [session.get(Account, line_item.account_id)]
+            if line_item.tax_id:
+                accounts.append(session.get(Account, line_item.tax.account_id))
+            for account in accounts:
+                if account is not None and account.currency_id not in allowed:
+                    raise TransactionCurrencyError(
+                        account.name,
+                        session.get(Currency, account.currency_id).code,
+                        sorted(session.get(Currency, c).code for c in allowed),
+                    )
 
     def validate_delete(self, _) -> None:
         """

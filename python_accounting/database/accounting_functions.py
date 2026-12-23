@@ -1,5 +1,5 @@
 # database/accounting_functions.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -30,6 +30,14 @@ class AccountingFunctionsMixin:
         ).first()
 
     def _set_reporting_period(self) -> None:
+        """Sets the current Reporting Period for the session Entity.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+        It is reached from a session listener when an object is added,
+        so committing here would commit the caller's unrelated
+        pending work.
+        """
         year = ReportingPeriod.date_year(datetime.today(), self.entity)
         existing = self._year_period(year)
 
@@ -68,4 +76,4 @@ class AccountingFunctionsMixin:
             self.flush()
 
             self.entity.reporting_period = self._year_period(year)
-        self.commit()
+        self.flush()

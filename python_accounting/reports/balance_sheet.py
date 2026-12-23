@@ -1,5 +1,5 @@
 # reports/balance_sheet.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -12,8 +12,12 @@ Represents the financial position of an Entity.
 
 from datetime import datetime
 from enum import StrEnum
+from python_accounting.config import config as configuration
 from python_accounting.utils.dates import get_dates
-from python_accounting.reports.financial_statement import FinancialStatement
+from python_accounting.reports.financial_statement import (
+    FinancialStatement,
+    refuse_mixed_currencies,
+)
 
 from python_accounting.models import Account
 
@@ -57,6 +61,38 @@ class BalanceSheet(FinancialStatement):
 
         self._get_sections(None, self.end_date)
 
+        # Current and non-current subtotals (IAS 1; under US GAAP the
+        # classified balance sheet is common practice, ASC 210). The
+        # classification of account types is configuration, so a
+        # deployment can move a type between the groups. Liability
+        # subtotals keep the section's sign and print with factor -1,
+        # as the section total does.
+        classification = configuration.reports[self.config]["classification"]
+        for result, section, group in (
+            (self.results.CURRENT_ASSETS, self.sections.ASSETS, "current_assets"),
+            (
+                self.results.NON_CURRENT_ASSETS,
+                self.sections.ASSETS,
+                "non_current_assets",
+            ),
+            (
+                self.results.CURRENT_LIABILITIES,
+                self.sections.LIABILITIES,
+                "current_liabilities",
+            ),
+            (
+                self.results.NON_CURRENT_LIABILITIES,
+                self.sections.LIABILITIES,
+                "non_current_liabilities",
+            ),
+        ):
+            self.result_amounts[result.name] = sum(
+                self.balances[section.name].get(
+                    Account.AccountType[account_type].value, 0
+                )
+                for account_type in classification[group]
+            )
+
         # Net Assets
         self.result_amounts[self.results.NET_ASSETS.name] = (
             self.totals[self.sections.ASSETS.name]
@@ -64,8 +100,17 @@ class BalanceSheet(FinancialStatement):
         )
 
         # Net Profit
-        net_profit = IncomeStatement.net_profit(session, self.start_date, self.end_date)
-        self.balances["credit"] += net_profit * -1
+        profit = IncomeStatement.profit_balances(session, self.start_date, self.end_date)
+        # M10: net profit is added into equity, so its currencies count too.
+        self.currencies |= profit["currencies"]
+        refuse_mixed_currencies(self.currencies)
+        net_profit = profit["closing"] * -1
+        # L8: the credit bucket is no longer adjusted here. The old code
+        # added net_profit to self.balances["credit"], so the bucket no
+        # longer matched the printed sections (it read -490 where the
+        # sections sum to -290). The adjusted figure fed no result -- its
+        # only consumer was the test asserting the mutated bucket -- so
+        # there is no local variable to keep; the mutation is removed.
 
         # Total Equity
         self.result_amounts[self.results.TOTAL_EQUITY.name] = (
@@ -75,8 +120,12 @@ class BalanceSheet(FinancialStatement):
         self.printout = (
             self._print_title(),
             self._print_section(self.sections.ASSETS),
+            self._print_result(self.results.CURRENT_ASSETS),
+            self._print_result(self.results.NON_CURRENT_ASSETS),
             self._print_total(self.sections.ASSETS),
             self._print_section(self.sections.LIABILITIES, -1),
+            self._print_result(self.results.CURRENT_LIABILITIES, factor=-1),
+            self._print_result(self.results.NON_CURRENT_LIABILITIES, factor=-1),
             self._print_total(self.sections.LIABILITIES, -1),
             self._print_result(self.results.NET_ASSETS, True),
             self._print_section(self.sections.EQUITY, -1),

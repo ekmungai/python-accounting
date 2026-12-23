@@ -9,10 +9,14 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -26,11 +30,18 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
       run: |
-        pipx install poetry
+        pipx install poetry==2.5.2
         poetry install
     - name: Lint with pylint
       run: |
         poetry run pylint ./python_accounting
+        # Tests and the Sphinx config are linted with test-appropriate
+        # checks disabled: duplicated setup blocks, missing docstrings,
+        # long test functions, fixture name shadowing, deliberate
+        # `type(...) is ...` assertions, and Sphinx's lowercase config
+        # names in docs/conf.py. The library itself is linted with the
+        # full default set above.
+        poetry run pylint ./tests ./docs/conf.py --disable=duplicate-code,missing-module-docstring,missing-class-docstring,missing-function-docstring,too-many-arguments,too-many-locals,too-many-statements,too-many-positional-arguments,too-many-lines,redefined-outer-name,singleton-comparison,unidiomatic-typecheck,invalid-name,redefined-builtin
     - name: Test with pytest
       run: |
-        poetry run pytest
+        poetry run pytest --cov=python_accounting --cov-report=term-missing --cov-fail-under=95

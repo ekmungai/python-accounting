@@ -1,5 +1,5 @@
 # models/line_item.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -14,10 +14,14 @@ from decimal import Decimal
 from typing import List, Any
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy import ForeignKey, Boolean, func, String
-from sqlalchemy.types import DECIMAL
 from python_accounting.mixins import IsolatingMixin
+from python_accounting.models.base import amount_type
 from python_accounting.models import Recyclable
-from python_accounting.exceptions import NegativeValueError, HangingTransactionsError
+from python_accounting.exceptions import (
+    NegativeValueError,
+    HangingTransactionsError,
+    FloatAmountError,
+)
 
 
 class LineItem(IsolatingMixin, Recyclable):
@@ -31,9 +35,9 @@ class LineItem(IsolatingMixin, Recyclable):
     """(int): The primary key of the Line Item database record."""
     narration: Mapped[str] = mapped_column(String(1000))
     """(str): A short description of the Line Item's contribution to the Transaction."""
-    quantity: Mapped[Decimal] = mapped_column(DECIMAL(precision=13, scale=4), default=1)
+    quantity: Mapped[Decimal] = mapped_column(amount_type(), default=1)
     """(Decimal): The multiple of the Line Item amount to be posted to the Ledger."""
-    amount: Mapped[Decimal] = mapped_column(DECIMAL(precision=13, scale=4))
+    amount: Mapped[Decimal] = mapped_column(amount_type())
     """(Decimal): The amount to be posted to the Line Item Account."""
     credited: Mapped[bool] = mapped_column(Boolean, default=False)
     """
@@ -96,10 +100,20 @@ class LineItem(IsolatingMixin, Recyclable):
 
         Raises:
             NegativeValueError: If the Line Item amount or quantity is less than 0.
+            FloatAmountError: If the Line Item amount or quantity is a float.
 
         Returns:
             None
         """
+
+        # L2: floats are rejected at the validation boundary, naming the
+        # field, rather than being coerced silently. Decimal(float)
+        # would carry the exact binary expansion into the money value.
+        if isinstance(self.amount, float):
+            raise FloatAmountError(self.__class__.__name__, "amount")
+
+        if isinstance(self.quantity, float):
+            raise FloatAmountError(self.__class__.__name__, "quantity")
 
         if self.amount < 0:
             raise NegativeValueError(self.__class__.__name__)

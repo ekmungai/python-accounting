@@ -1,5 +1,12 @@
-import pytest
+# tests/test_cash_purchase.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from python_accounting.models import Account, Tax, LineItem, Balance
 from python_accounting.transactions import CashPurchase
 from python_accounting.exceptions import (
@@ -66,6 +73,8 @@ def test_cash_purchase_ledgers(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # Tax entries
     assert transaction.ledgers[0].post_account_id == account1.id
@@ -133,6 +142,9 @@ def test_cash_purchase_validation(session, entity, currency):
         transaction.line_items.add(line_item1)
     assert (
         str(e.value)
-        == """CashPurchase Transaction Line Item Account type must
-         be one of: Operating Expense, Direct Expense, Overhead Expense, Other Expense, Non Current Asset, Current Asset, Inventory."""
+        == (
+            "CashPurchase Transaction Line Item Account type must\n"
+            "         be one of: Cost of Sales, Direct Expense, Overhead Expense,"
+            " Other Expense, Non Current Asset, Current Asset, Inventory."
+        )
     )

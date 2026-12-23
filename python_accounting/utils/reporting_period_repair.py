@@ -1,5 +1,5 @@
 # utils/reporting_period_repair.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -24,7 +24,9 @@ than the time the Balance was saved, so the findings need reviewing before they 
 applied.
 
 """
+import warnings
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from sqlalchemy import delete, select, update
 from python_accounting.models import Balance, Entity, Recyclable, ReportingPeriod
 
@@ -32,6 +34,12 @@ CLOSED_PERIOD = "Reporting Period is closed"
 """(str): Why a finding cannot be repaired: one of its periods is closed."""
 MISSING_PERIOD = "Reporting Period does not exist"
 """(str): Why a finding cannot be repaired: it has no period to move to."""
+REPAIR_CAVEAT = (
+    "Balances saved by versions up to 2.1.0 may be missed or listed by mistake, "
+    "because they are matched on created_at, which held the time the application "
+    "started rather than the time they were saved. Review the findings before repairing."
+)
+"""(str): Limitation of the findings, given as a warning by `find`."""
 
 
 @dataclass
@@ -93,7 +101,11 @@ def find(session) -> Findings:
 
     Returns:
         Findings: The Reporting Periods and Balances that need repairing.
+
+    Warns:
+        UserWarning: `REPAIR_CAVEAT`, as the Balances found may be incomplete.
     """
+    warnings.warn(REPAIR_CAVEAT, stacklevel=2)
     entity = session.entity
     findings = Findings()
 
@@ -141,17 +153,38 @@ def find(session) -> Findings:
     return findings
 
 
+def _touch_updated_at(connection, *ids: int) -> None:
+    """Refresh `updated_at` for Core-written rows.
+
+    Balances, Entities, and Reporting Periods are Recyclable, so
+    their `updated_at` lives on the recyclable table, not on their
+    own tables: a Core update of a row's own columns leaves it
+    stale unless the recyclable table is touched separately.
+    """
+    if not ids:
+        return
+    connection.execute(
+        update(Recyclable.__table__)
+        .where(Recyclable.__table__.c.id.in_(ids))
+        .values(updated_at=datetime.now(timezone.utc))
+    )
+
+
 def _attach(connection, balance: Balance, current_year: int, values: dict) -> None:
     # The default transaction number carries the year of the period
     prefix = f"{balance.account_id}{balance.currency.code}"
     if balance.transaction_no == f"{prefix}{current_year}":
         values = {**values, "transaction_no": f"{prefix}{current_year - 1}"}
 
+    if not values:
+        return
+
     # Core rather than the ORM, as validation attaches Balances to the current period
     table = Balance.__table__
     connection.execute(
         update(table).where(table.c.id == balance.id).values(values)
     )
+    _touch_updated_at(connection, balance.id)
 
 
 def _replace(session, connection, period: ReportingPeriod, previous) -> None:
@@ -167,6 +200,7 @@ def _replace(session, connection, period: ReportingPeriod, previous) -> None:
         .where(periods.c.id == previous.id)
         .values(status=ReportingPeriod.Status.OPEN)
     )
+    _touch_updated_at(connection, entity_id, previous.id)
     # Destroyed rather than recycled, as its period count will be used again
     connection.execute(delete(periods).where(periods.c.id == period.id))
     connection.execute(
@@ -179,6 +213,14 @@ def repair(session, findings: Findings) -> int:
     """
     Repairs the findings, leaving those that are blocked, in one database transaction.
 
+    This function flushes but does not commit; the caller owns the
+    transaction and must commit when its unit of work is complete. On
+    error it rolls back the whole session, including the caller's other
+    pending work, and re-raises, so a partial repair is never committed.
+    (A savepoint would keep the caller's work, but with SQLite's default
+    driver settings a savepoint opened before any write commits on
+    release.)
+
     Args:
         session (Session): The accounting session of the Entity.
         findings (Findings): The findings to repair.
@@ -189,38 +231,44 @@ def repair(session, findings: Findings) -> int:
     balances = [f for f in findings.balances if f.blocked is None]
     periods = [f for f in findings.periods if f.blocked is None]
 
+    session.flush()
     try:
-        connection = session.connection()
-
-        for finding in balances:
-            _attach(
-                connection,
-                finding.balance,
-                finding.period.calendar_year,
-                {"reporting_period_id": finding.target.id},
-            )
-
-        for finding in periods:
-            if finding.previous:
-                _replace(session, connection, finding.period, finding.previous)
-                continue
-
-            year = finding.period.calendar_year
-            connection.execute(
-                update(ReportingPeriod.__table__)
-                .where(ReportingPeriod.__table__.c.id == finding.period.id)
-                .values(calendar_year=year - 1)
-            )
-            for balance in session.scalars(
-                select(Balance)
-                .where(Balance.reporting_period_id == finding.period.id)
-                .execution_options(include_deleted=True)
-            ).all():
-                _attach(connection, balance, year, {})
-
-        session.commit()
+        _repair(session, balances, periods)
     except Exception:
         session.rollback()
         raise
+    # The repair writes through Core, which the loaded objects don't see.
+    session.expire_all()
 
     return len(balances) + len(periods)
+
+
+def _repair(session, balances: list, periods: list) -> None:
+    connection = session.connection()
+
+    for finding in balances:
+        _attach(
+            connection,
+            finding.balance,
+            finding.period.calendar_year,
+            {"reporting_period_id": finding.target.id},
+        )
+
+    for finding in periods:
+        if finding.previous:
+            _replace(session, connection, finding.period, finding.previous)
+            continue
+
+        year = finding.period.calendar_year
+        connection.execute(
+            update(ReportingPeriod.__table__)
+            .where(ReportingPeriod.__table__.c.id == finding.period.id)
+            .values(calendar_year=year - 1)
+        )
+        _touch_updated_at(connection, finding.period.id)
+        for balance in session.scalars(
+            select(Balance)
+            .where(Balance.reporting_period_id == finding.period.id)
+            .execution_options(include_deleted=True)
+        ).all():
+            _attach(connection, balance, year, {})

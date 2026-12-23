@@ -30,12 +30,24 @@ Assets
     Bank                              50.0000 
     Receivable                        70.0000 
                               _______________
+Total Current Assets                 120.0000
+
+                              _______________
+Total Non-Current Assets             120.0000
+
+                              _______________
 Total Assets                         240.0000
 
 
 Liabilities
     Control                           20.0000 
     Payable                          120.0000 
+                              _______________
+Total Current Liabilities            140.0000
+
+                              _______________
+Total Non-Current Liabilities               0
+
                               _______________
 Total Liabilities                    140.0000
 

@@ -1,5 +1,5 @@
 # models/category.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -82,7 +82,7 @@ class Category(IsolatingMixin, Recyclable):
         balances = {"total": 0, "accounts": []}
 
         for account in self.accounts:
-            account.balance = account.closing_balance(session, end_date)
+            account.balance = account.closing_balance(session, end_date, local=True)
 
             if account.balance != 0:
                 balances["total"] += account.balance

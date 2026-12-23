@@ -1,5 +1,5 @@
 # reports/aging_schedule.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -13,6 +13,7 @@ Represents amounts oustanding to/from suppliers/clients, grouped by their age.
 from datetime import datetime
 from python_accounting.models import Account
 from python_accounting.config import config
+from python_accounting.reports.financial_statement import refuse_mixed_currencies
 from python_accounting.utils.dates import get_dates
 
 
@@ -68,6 +69,7 @@ class AgingSchedule:
         self.accounts = []
         self.balances = {k: 0 for k, v in self.brackets.items()}
         _, self.end_date, _, _ = get_dates(session, None, end_date)
+        currencies = set()
 
         for account, transactions in [
             (
@@ -80,9 +82,15 @@ class AgingSchedule:
             .all()
         ]:
             if transactions:
+                # #66: the brackets add outstanding amounts in the
+                # reporting currency, when the Entity has one.
+                currencies.add(account.balance_currency_code(local=True))
                 account.balances = {k: 0 for k, v in self.brackets.items()}
                 self._allocate_balances(transactions, account)
                 self.accounts.append(account)
+        # M10: the schedule adds up the outstanding amounts of the accounts it
+        # reports, so it refuses when they are in more than one currency.
+        refuse_mixed_currencies(currencies)
 
     def __repr__(self) -> str:
         return f"{self.account_type} Aging Schedule as at {str(self.end_date)}"
@@ -94,5 +102,8 @@ class AgingSchedule:
                 for bracket, max_age in self.brackets.items()
                 if transaction.age <= max_age
             ][0]
-            self.balances[bracket] += transaction.uncleared_amount
+            # #66: in the reporting currency, so accounts in different
+            # currencies can be added together. The account's own
+            # brackets stay in its currency.
+            self.balances[bracket] += transaction.local_uncleared_amount
             account.balances[bracket] += transaction.uncleared_amount

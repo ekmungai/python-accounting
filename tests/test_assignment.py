@@ -1,5 +1,12 @@
-import pytest
+# tests/test_assignment.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from dateutil.relativedelta import relativedelta
 from python_accounting.transactions import ClientReceipt, ClientInvoice, JournalEntry
 from python_accounting.models import Account, Assignment, Balance, LineItem, Transaction
@@ -76,6 +83,8 @@ def test_assignment_entity(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -98,8 +107,8 @@ def test_assignment_entity(session, entity, currency):
     assert transaction2.assignments(session)[0] == assignment
 
     balance.unclear(session)
-    assert balance.clearances(session) == []
-    assert transaction2.assignments(session) == []
+    assert not balance.clearances(session)
+    assert not transaction2.assignments(session)
 
     session.rollback()
 
@@ -107,8 +116,8 @@ def test_assignment_entity(session, entity, currency):
     assert transaction2.assignments(session)[0] == assignment
 
     transaction2.unassign(session)
-    assert balance.clearances(session) == []
-    assert transaction2.assignments(session) == []
+    assert not balance.clearances(session)
+    assert not transaction2.assignments(session)
 
 
 def test_assignment_validation(session, entity, currency):
@@ -158,6 +167,8 @@ def test_assignment_validation(session, entity, currency):
     session.flush()
 
     transaction1.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     transaction2 = ClientReceipt(
         narration="Test transaction one",
@@ -182,6 +193,8 @@ def test_assignment_validation(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -196,8 +209,11 @@ def test_assignment_validation(session, entity, currency):
         session.add(assignment)
     assert (
         str(e.value)
-        == """ClientInvoice Transaction cannot be assigned. Assignment
-         Transaction type must be one of: Client Receipt, Supplier Payment, Credit Note, Debit Note, Journal Entry."""
+        == (
+            "ClientInvoice Transaction cannot be assigned. Assignment\n"
+            "         Transaction type must be one of: Client Receipt, Supplier Payment,"
+            " Credit Note, Debit Note, Journal Entry."
+        )
     )
     session.expunge(assignment)
 
@@ -261,6 +277,8 @@ def test_assignment_validation(session, entity, currency):
 
     session.expunge(assignment)
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.transaction_id = transaction3.id
 
@@ -296,6 +314,8 @@ def test_assignment_validation(session, entity, currency):
     session.add(transaction4)
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction4.id
 
@@ -326,6 +346,8 @@ def test_assignment_validation(session, entity, currency):
     transaction5.line_items.add(line_item5)
     session.add(transaction5)
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction5.id
 
@@ -364,6 +386,8 @@ def test_assignment_validation(session, entity, currency):
     transaction6.line_items.add(line_item6)
     session.add(transaction6)
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment.assigned_id = transaction1.id
     assignment.amount = 40
@@ -407,6 +431,8 @@ def test_assignment_validation(session, entity, currency):
     transaction7.line_items.add(line_item7)
     session.add(transaction7)
     transaction7.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     session.add(
         Assignment(
@@ -454,6 +480,8 @@ def test_assignment_validation(session, entity, currency):
     transaction8.line_items.add(line_item8)
     session.add(transaction8)
     transaction8.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     session.add(
         Assignment(
@@ -487,6 +515,8 @@ def test_assignment_validation(session, entity, currency):
     transaction9.line_items.add(line_item9)
     session.add(transaction9)
     transaction9.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment = Assignment(
         assignment_date=datetime.now(),
@@ -560,6 +590,8 @@ def test_bulk_assignment(session, entity, currency):
     session.flush()
 
     invoice.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     receipt = ClientReceipt(
         narration="Client Receipt",
@@ -584,6 +616,8 @@ def test_bulk_assignment(session, entity, currency):
     session.flush()
 
     receipt.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     receipt.bulk_assign(session)
 
@@ -594,3 +628,367 @@ def test_bulk_assignment(session, entity, currency):
 
     assert balance.cleared(session) == 75
     assert invoice.cleared(session) == 25
+
+
+def _assignment_accounts(session, entity, currency):
+    """Creates the accounts used by assignment update tests."""
+    client = Account(
+        name="test client",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="test revenue",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    bank = Account(
+        name="test bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([client, revenue, bank])
+    session.flush()
+    return client, revenue, bank
+
+
+def test_assignment_amount_update(session, entity, currency, post_document):
+    """Tests that increasing an assignment checks the receipt balance without double counting."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+
+    assignment = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    session.add(assignment)
+    session.commit()
+
+    assignment = session.get(Assignment, assignment.id)
+    assignment.amount = 70
+    session.commit()
+
+    assert invoice.cleared(session) == 70
+    assert receipt.balance(session) == 30
+
+
+def test_assignment_amount_update_clearance(session, entity, currency, post_document):
+    """Tests that increasing an assignment checks the invoice clearance without double counting."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "200")
+
+    assignment = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    session.add(assignment)
+    session.commit()
+
+    assignment = session.get(Assignment, assignment.id)
+    assignment.amount = 70
+    session.commit()
+
+    assert invoice.cleared(session) == 70
+    assert receipt.balance(session) == 130
+
+
+def test_assignment_amount_update_rejected(session, entity, currency, post_document):
+    """Tests that an increase beyond the limits is still rejected."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+
+    assignment = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    session.add(assignment)
+    session.commit()
+    assignment_id = assignment.id
+
+    assignment = session.get(Assignment, assignment_id)
+    assignment.amount = 110
+
+    with pytest.raises(InsufficientBalanceError):
+        session.commit()
+    session.rollback()
+
+    assert session.get(Assignment, assignment_id).amount == 40
+
+
+def test_assignment_date_update(session, entity, currency, post_document):
+    """Tests that re-saving a fully allocated assignment does not count its row twice."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    first = session.get(Assignment, first.id)
+    first.assignment_date = datetime.now() - relativedelta(days=1)
+    session.commit()
+
+    assert invoice.cleared(session) == 100
+    assert receipt.balance(session) == 0
+
+
+def test_assignment_repoint_invoice(session, entity, currency, post_document):
+    """Tests that moving an assignment to another invoice frees the old invoice."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice1 = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    invoice2 = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "300")
+
+    assignment = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice1.id,
+        assigned_type=invoice1.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    session.add(assignment)
+    session.commit()
+
+    assignment = session.get(Assignment, assignment.id)
+    assignment.assigned_id = invoice2.id
+    assignment.assigned_type = invoice2.__class__.__name__
+    session.commit()
+
+    assert invoice1.cleared(session) == 0
+    assert invoice2.cleared(session) == 40
+    assert receipt.balance(session) == 260
+
+
+def test_assignment_repoint_invoice_clearance(
+    session, entity, currency, post_document
+):
+    """Tests that moving an assignment checks the clearance of its new invoice."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice1 = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    invoice2 = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt1 = post_document(ClientReceipt, client, bank, datetime.now(), "300")
+    receipt2 = post_document(ClientReceipt, client, bank, datetime.now(), "300")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt1.id,
+        assigned_id=invoice1.id,
+        assigned_type=invoice1.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt2.id,
+        assigned_id=invoice2.id,
+        assigned_type=invoice2.__class__.__name__,
+        entity_id=entity.id,
+        amount=80,
+    )
+    session.add_all([first, second])
+    session.commit()
+    first_id = first.id
+
+    first = session.get(Assignment, first_id)
+    first.assigned_id = invoice2.id
+    first.assigned_type = invoice2.__class__.__name__
+
+    with pytest.raises(OverclearanceError):
+        session.commit()
+    session.rollback()
+
+    assert session.get(Assignment, first_id).assigned_id == invoice1.id
+    assert invoice2.cleared(session) == 80
+
+
+def test_assignment_repoint_receipt_balance(session, entity, currency, post_document):
+    """Tests that moving an assignment checks the balance of its new receipt."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice1 = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    invoice2 = post_document(ClientInvoice, client, revenue, datetime.now(), "200")
+    receipt1 = post_document(ClientReceipt, client, bank, datetime.now(), "200")
+    receipt2 = post_document(ClientReceipt, client, bank, datetime.now(), "200")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt1.id,
+        assigned_id=invoice1.id,
+        assigned_type=invoice1.__class__.__name__,
+        entity_id=entity.id,
+        amount=40,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt2.id,
+        assigned_id=invoice2.id,
+        assigned_type=invoice2.__class__.__name__,
+        entity_id=entity.id,
+        amount=180,
+    )
+    session.add_all([first, second])
+    session.commit()
+    first_id = first.id
+
+    first = session.get(Assignment, first_id)
+    first.transaction_id = receipt2.id
+
+    with pytest.raises(InsufficientBalanceError):
+        session.commit()
+    session.rollback()
+
+    assert session.get(Assignment, first_id).transaction_id == receipt1.id
+    assert receipt2.balance(session) == 20
+
+
+def test_assignment_batch_update_overclearance(
+    session, entity, currency, post_document
+):
+    """Tests that raising several pending assignments still rejects an over-clearance."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "400")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=30,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=30,
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    first = session.get(Assignment, first.id)
+    second = session.get(Assignment, second.id)
+    first.amount = 60
+    second.amount = 60
+
+    with pytest.raises(OverclearanceError):
+        session.commit()
+    session.rollback()
+
+    assert invoice.cleared(session) == 60
+
+
+def test_assignment_batch_update_within_limits(
+    session, entity, currency, post_document
+):
+    """Tests that raising several pending assignments counts their new amounts together."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "400")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=30,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=30,
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    first = session.get(Assignment, first.id)
+    second = session.get(Assignment, second.id)
+    first.amount = 50
+    second.amount = 50
+    session.commit()
+
+    assert invoice.cleared(session) == 100
+    assert receipt.balance(session) == 300
+
+
+def test_assignment_delete_and_raise_sibling(session, entity, currency, post_document):
+    """Tests that an assignment deleted in the same flush no longer counts towards the limits."""
+
+    client, revenue, bank = _assignment_accounts(session, entity, currency)
+    invoice = post_document(ClientInvoice, client, revenue, datetime.now(), "100")
+    receipt = post_document(ClientReceipt, client, bank, datetime.now(), "100")
+
+    first = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    second = Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        entity_id=entity.id,
+        amount=50,
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    session.delete(first)
+    second.amount = 100
+    session.commit()
+
+    assert invoice.cleared(session) == 100
+    assert receipt.balance(session) == 0

@@ -1,5 +1,12 @@
-import pytest
+# tests/test_cash_sale.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from python_accounting.models import Account, Tax, LineItem, Balance
 from python_accounting.transactions import CashSale
 from python_accounting.exceptions import (
@@ -66,6 +73,8 @@ def test_cash_sale_ledgers(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # Tax entries
     assert transaction.ledgers[0].post_account_id == account1.id

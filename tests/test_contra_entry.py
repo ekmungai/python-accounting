@@ -1,5 +1,12 @@
-import pytest
+# tests/test_contra_entry.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
 from python_accounting.models import Account, Tax, LineItem, Balance
 from python_accounting.transactions import ContraEntry
 from python_accounting.exceptions import (
@@ -50,6 +57,8 @@ def test_contra_entry_ledgers(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # Line Item entries
     assert transaction.ledgers[0].post_account_id == account1.id

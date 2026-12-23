@@ -1,6 +1,13 @@
-import pytest
+# tests/test_account.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 from decimal import Decimal
+import pytest
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from python_accounting.models import (
@@ -100,7 +107,7 @@ def test_account_validation(session, entity, currency):
     session.flush()
 
     account = session.get(Account, account.id)
-    account.name == "Test Account Three"
+    assert account.name == "Test Account Three"
     assert account.account_code == 50002
 
     category = Category(
@@ -164,7 +171,6 @@ def test_account_validation(session, entity, currency):
 def test_account_isolation(session, entity, currency):
     """Tests the isolation of account objects by entity"""
 
-    year = datetime.today().year
     entity2 = Entity(name="Test Entity Two")
     session.add(entity2)
     session.flush()
@@ -392,6 +398,8 @@ def test_account_closing_balance(session, entity, currency):
     assert transaction.is_posted == False
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assert account1.closing_balance(session) == 65
     assert transaction.is_posted == True
@@ -517,29 +525,37 @@ def test_account_section_balances(session, entity, currency):
         session, [Account.AccountType.RECEIVABLE]
     )
     assert receivables_balances["opening"] == 70
-    assert receivables_balances["movement"] == -110
+    # L7: movement is the true accounting sign now; the old code negated
+    # it for the cashflow display (the cashflow statement applies that
+    # sign itself), so this used to read -110.
+    assert receivables_balances["movement"] == 110
     assert receivables_balances["closing"] == 180
     assert len(receivables_balances["categories"]) == 2
-    assert receivables_balances["categories"][category1.name]["total"] == 70
-    assert receivables_balances["categories"][category1.name]["accounts"] == [account1]
+    # L7: categories are keyed by id, not by name.
+    assert receivables_balances["categories"][category1.id]["total"] == 70
+    assert receivables_balances["categories"][category1.id]["accounts"] == [
+        account1
+    ]
 
     revenues_balances = Account.section_balances(
         session, [Account.AccountType.OPERATING_REVENUE]
     )
     assert revenues_balances["opening"] == 0
-    assert revenues_balances["movement"] == 100
+    # L7: true sign; used to read 100 (negated).
+    assert revenues_balances["movement"] == -100
     assert revenues_balances["closing"] == -100
     assert len(revenues_balances["categories"]) == 1
-    assert revenues_balances["categories"][category3.name]["total"] == -100
-    assert revenues_balances["categories"][category3.name]["accounts"] == [account3]
+    assert revenues_balances["categories"][category3.id]["total"] == -100
+    assert revenues_balances["categories"][category3.id]["accounts"] == [account3]
 
     control_balances = Account.section_balances(session, [Account.AccountType.CONTROL])
     assert control_balances["opening"] == 0
-    assert control_balances["movement"] == 10
+    # L7: true sign; used to read 10 (negated).
+    assert control_balances["movement"] == -10
     assert control_balances["closing"] == -10
     assert len(control_balances["categories"]) == 1
-    assert control_balances["categories"][category4.name]["total"] == -10
-    assert control_balances["categories"][category4.name]["accounts"] == [account4]
+    assert control_balances["categories"][category4.id]["total"] == -10
+    assert control_balances["categories"][category4.id]["accounts"] == [account4]
 
 
 def test_bank_account_statement(session, entity, currency):
@@ -825,7 +841,7 @@ def test_bank_account_statement(session, entity, currency):
     )
 
     assert statement["opening_balance"] == 70
-    assert statement["transactions"] == []
+    assert not statement["transactions"]
     assert statement["closing_balance"] == 70
 
 
@@ -1310,6 +1326,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # client receipt
     transaction2 = ClientReceipt(
@@ -1335,6 +1353,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -1382,6 +1402,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment2 = Assignment(
         assignment_date=datetime.now(),
@@ -1389,7 +1411,7 @@ def test_receivable_account_schedule(session, entity, currency):
         assigned_id=transaction.id,
         assigned_type=transaction.__class__.__name__,
         entity_id=entity.id,
-        amount=85.6,
+        amount=Decimal("85.6"),
     )
     session.add(assignment2)
     session.flush()
@@ -1419,6 +1441,8 @@ def test_receivable_account_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     statement = client.statement(session, None, None, True)
 
@@ -1532,6 +1556,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # debit note
     transaction2 = DebitNote(
@@ -1561,6 +1587,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -1597,6 +1625,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment2 = Assignment(
         assignment_date=datetime.now(),
@@ -1633,6 +1663,8 @@ def test_supplier_account_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     statement = supplier.statement(session, None, None, True)
 

@@ -1,5 +1,5 @@
 # transactions/journal_entry.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -17,6 +17,7 @@ from python_accounting.exceptions import (
     MissingMainAccountAmountError,
     UnbalancedTransactionError,
     InvalidTaxChargeError,
+    FloatAmountError,
 )
 
 
@@ -70,11 +71,17 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
         Raises:
             UnbalancedTransactionError: If the debit amounts do not equal the credit amounts.
+            FloatAmountError: If the main account amount is a float.
 
         Returns:
             None
 
         """
+
+        # L2: a float main account amount is rejected, as a float Line
+        # Item amount is, before the balance check compares it.
+        if isinstance(self.main_account_amount, float):
+            raise FloatAmountError(self.__class__.__name__, "main_account_amount")
 
         if self.compound:
             if not self.main_account_amount:

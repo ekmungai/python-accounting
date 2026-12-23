@@ -26,8 +26,8 @@ print(trial_balance)
 
 Income Statement
     Operating Revenue               -420.0000
-    Non Operating Revenue            -50.0000
-    Operating Expense                100.0000
+    Other Income                     -50.0000
+    Cost of Sales                    100.0000
     Direct Expense                    65.0000
     Overhead Expense                  40.0000
                               _______________

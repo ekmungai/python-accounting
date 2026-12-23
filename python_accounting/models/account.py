@@ -1,5 +1,5 @@
 # models/account.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -22,8 +22,11 @@ from python_accounting.exceptions import (
     InvalidCategoryAccountTypeError,
     InvalidAccountTypeError,
     HangingTransactionsError,
+    MixedCurrencyError,
+    ForeignCurrencyAccountError,
 )
 from python_accounting.utils.dates import get_dates
+from python_accounting.utils.rounding import money_quantize
 
 account_type_enum = StrEnum(
     "AccountType", {k: v["label"] for k, v in config.accounts["types"].items()}
@@ -35,7 +38,10 @@ class Account(IsolatingMixin, Recyclable):
 
     # Chart of Accounts types
     AccountType = account_type_enum
-    """(StrEnum): Account Types as defined by IFRS and GAAP."""
+    """(StrEnum): The account types used by the report sections, which
+    present the primary financial statements consistent with US GAAP
+    (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7); see
+    docs/presentation_mapping.md."""
 
     # Account Types that can be used in Purchasing Transactions
     purchasables = [
@@ -60,6 +66,12 @@ class Account(IsolatingMixin, Recyclable):
     """(AccountType): The type of the Account."""
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the Currency model associated with the Account."""
+    monetary: Mapped[bool] = mapped_column(nullable=True)
+    """
+    (`bool`, optional): Whether the Account holds monetary items, which are retranslated
+    at the closing rate when it is in a foreign Currency (IAS 21.23). None, the default,
+    takes it from the Account type: see `[accounts.monetary]` in config.toml.
+    """
     category_id: Mapped[int] = mapped_column(ForeignKey("category.id"), nullable=True)
     """(`int`, optional): The id of the Category model to which the Account belongs."""
 
@@ -87,7 +99,7 @@ class Account(IsolatingMixin, Recyclable):
         return f"{self.account_type} {self.name} <{self.account_code}>"
 
     def balance_movement(
-        self, session, start_date: datetime, end_date: datetime
+        self, session, start_date: datetime, end_date: datetime, local: bool = False
     ) -> Decimal:
         """
         Get the change in the account balance between the given dates.
@@ -98,6 +110,8 @@ class Account(IsolatingMixin, Recyclable):
                 included in the balance.
             end_date (datetime): The latest transaction date for Transaction amounts to be included
                 in the balance.
+            local (bool): Whether to give the change in the Entity's reporting Currency
+                instead of the Account's own Currency. Defaults to False.
 
         Returns:
             Decimal: The difference between the balance of the Account at the start date and
@@ -113,23 +127,69 @@ class Account(IsolatingMixin, Recyclable):
             session,
             Ledger.transaction_date >= start_date,
             Ledger.transaction_date <= end_date,
+            local=local,
         )
 
-    def _ledger_movement(self, session, *date_criteria) -> Decimal:
+    @property
+    def is_monetary(self) -> bool:
+        """Whether the Account holds monetary items: its own setting, else its type's."""
+        if self.monetary is not None:
+            return self.monetary
+        return self.account_type.name in config.accounts.get("monetary", {}).get(
+            "types", []
+        )
+
+    def sums_local(self, local: bool = False) -> bool:
+        """
+        Whether the Account's balances add amounts in the Entity's reporting Currency.
+
+        They do when they are asked for in the reporting Currency, and when the Account is in
+        it: every amount posted to such an Account has its value in the reporting Currency,
+        whatever the Currency of its Transaction. Balances of an Account in a foreign
+        Currency add only the amounts posted in that Currency. An Entity with no reporting
+        Currency converts nothing, so its Accounts add the amounts posted in their own
+        Currency, as before.
+
+        Args:
+            local (bool): Whether the balance is asked for in the reporting Currency.
+
+        Returns:
+            bool: True to add local amounts from every Currency, False to add the amounts
+            posted in the Account's Currency.
+        """
+        reporting = self.entity.currency_id if self.entity is not None else None
+        if reporting is None:
+            return False
+        return local or self.currency_id == reporting
+
+    def balance_currency_code(self, local: bool = False) -> str:
+        """
+        The code of the Currency the Account's balances are given in.
+
+        Args:
+            local (bool): Whether the balances are asked for in the reporting Currency.
+
+        Returns:
+            str: The reporting Currency's code when the balances add local amounts (see
+            `sums_local`), otherwise the Account's own Currency's code.
+        """
+        return (self.entity.currency if self.sums_local(local) else self.currency).code
+
+    def _ledger_movement(self, session, *date_criteria, local: bool = False) -> Decimal:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Balance,
             Ledger,
         )
 
+        local = self.sums_local(local)
         query = (
-            session.query(
-                func.sum(Ledger.amount).label("amount")  # pylint: disable=not-callable
-            )
-            .filter(Ledger.currency_id == self.currency_id)
+            session.query(Ledger.amount_sum(local))
             .filter(*date_criteria)
             .filter(Ledger.post_account_id == self.id)
             .filter(Ledger.entity_id == self.entity_id)
         )
+        if not local:
+            query = query.filter(Ledger.currency_id == self.currency_id)
         return (
             query.filter(Ledger.entry_type == Balance.BalanceType.DEBIT).scalar() or 0
         ) - (
@@ -137,13 +197,13 @@ class Account(IsolatingMixin, Recyclable):
         )
 
     def _balance_before(
-        self, session, start_date: datetime, period_start: datetime
+        self, session, start_date: datetime, period_start: datetime, local: bool = False
     ) -> Decimal:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Ledger,
         )
 
-        opening = self.opening_balance(session, period_start.year)
+        opening = self.opening_balance(session, period_start.year, local=local)
         if start_date <= period_start:
             return opening
 
@@ -151,6 +211,7 @@ class Account(IsolatingMixin, Recyclable):
             session,
             Ledger.transaction_date >= period_start,
             Ledger.transaction_date < start_date,
+            local=local,
         )
 
     @staticmethod
@@ -182,38 +243,53 @@ class Account(IsolatingMixin, Recyclable):
                 - movement (Decimal): The movememt of the balances of Accounts in the section.
                 - closing (Decimal): The sum of closing balances of Accounts in the section.
                 - categories (dict): The Accounts belonging to the section separated by Category.
+                - currencies (set): The codes of the currencies of the Accounts summed.
         """
         balances = {"opening": 0, "movement": 0, "closing": 0, "categories": {}}
         start_date, end_date, period_start, _ = get_dates(session, start_date, end_date)
+        currencies = balances["currencies"] = set()
 
         for account in session.scalars(
-            select(Account).filter(Account.account_type.in_(account_types))
+            select(Account)
+            .filter(Account.account_type.in_(account_types))
+            # L5: explicit entity filter, so this query stays scoped to the
+            # session entity even when the global loader filter is off
+            # (ignore_isolation) or skipped for column/relationship loads.
+            .filter(Account.entity_id == session.entity.id)
         ).all():
             account.opening = account._balance_before(  # pylint: disable=protected-access
-                session, start_date, period_start
+                session, start_date, period_start, local=True
             )
-            movement = account.balance_movement(session, start_date, end_date)
+            movement = account.balance_movement(session, start_date, end_date, local=True)
             account.closing = account.opening + movement if full_balance else movement
-            account.movement = movement * -1  # cashflow statement display
+            # L7: the movement is stored with its true accounting sign.
+            # The old code negated it here for the cashflow statement's
+            # display, baking a display sign into shared account state;
+            # the cashflow statement now applies that sign itself.
+            account.movement = movement
             if account.closing != 0 or account.movement != 0:
+                # M10: only the accounts actually summed can force a
+                # refusal; a zero-balance account in another currency does
+                # not block the report.
+                # #66: converted amounts count in the reporting currency.
+                currencies.add(account.balance_currency_code(local=True))
                 category_id, category_name = (
                     (0, Account.AccountType[account.account_type.name].value)
                     if account.category is None
                     else (account.category_id, account.category.name)
                 )
-                if (
-                    category_name
-                    in balances[  # pylint: disable=consider-iterating-dictionary
-                        "categories"  # pylint: disable=consider-iterating-dictionary
-                    ].keys()  # pylint: disable=consider-iterating-dictionary
-                ):
-                    balances["categories"][category_name]["total"] += account.closing
-                    balances["categories"][category_name]["accounts"].append(account)
+                # L7: key the grouping by category id, not by name, so two
+                # categories with the same name stay separate report lines.
+                # The name is kept in the value for display.
+                if category_id in balances["categories"]:
+                    balances["categories"][category_id]["total"] += account.closing
+                    balances["categories"][category_id]["accounts"].append(account)
                 else:
                     balances["categories"].update(
                         {
-                            category_name: {
+                            category_id: {
                                 "id": category_id,
+                                "name": category_name,
                                 "total": account.closing,
                                 "accounts": [account],
                             }
@@ -222,15 +298,21 @@ class Account(IsolatingMixin, Recyclable):
                 balances["opening"] += account.opening
                 balances["movement"] += account.movement
                 balances["closing"] += account.closing
+        # M10: refuse to sum amounts in different currencies. Converted
+        # amounts count in the reporting currency (#66).
+        if len(currencies) > 1:
+            raise MixedCurrencyError(currencies)
         return balances
 
-    def opening_balance(self, session, year: int = None) -> Decimal:
+    def opening_balance(self, session, year: int = None, local: bool = False) -> Decimal:
         """
         Gets the opening balance for the account for the given year.
 
         Args:
             session (Session): The accounting session to which the Account belongs.
             year (int): The calendar year for which to retrieve the opening balance.
+            local (bool): Whether to give the balance in the Entity's reporting Currency
+                instead of the Account's own Currency. Defaults to False.
 
         Returns:
             Decimal: The total opening balance of the Account for the year.
@@ -247,15 +329,19 @@ class Account(IsolatingMixin, Recyclable):
             if year
             else session.entity.reporting_period_id
         )
+        local = self.sums_local(local)
         query = (
             session.query(
-                func.sum(Balance.amount).label("amount")  # pylint: disable=not-callable
+                func.sum(  # pylint: disable=not-callable
+                    Balance.local_amount if local else Balance.amount
+                ).label("amount")
             )
-            .filter(Balance.currency_id == self.currency_id)
             .filter(Balance.reporting_period_id == period_id)
             .filter(Balance.account_id == self.id)
             .filter(Balance.entity_id == self.entity_id)
         )
+        if not local:
+            query = query.filter(Balance.currency_id == self.currency_id)
         return (
             query.filter(Balance.balance_type == Balance.BalanceType.DEBIT).scalar()
             or 0
@@ -264,7 +350,9 @@ class Account(IsolatingMixin, Recyclable):
             or 0
         )
 
-    def closing_balance(self, session, end_date: datetime = None) -> Decimal:
+    def closing_balance(
+        self, session, end_date: datetime = None, local: bool = False
+    ) -> Decimal:
         """
         Gets the closing balance of the Account as at the given date.
 
@@ -272,6 +360,8 @@ class Account(IsolatingMixin, Recyclable):
             session (Session): The accounting session to which the Account belongs.
             end_date (datetime): The latest transaction date for Transaction
                 amounts to be included in the balance.
+            local (bool): Whether to give the balance in the Entity's reporting Currency
+                instead of the Account's own Currency. Defaults to False.
 
         Returns:
             Decimal: The closing balance of the Account as at the end date.
@@ -280,9 +370,9 @@ class Account(IsolatingMixin, Recyclable):
 
         start_date, end_date, period_start, _ = get_dates(session, None, end_date)
 
-        return self.opening_balance(session, period_start.year) + self.balance_movement(
-            session, start_date, end_date
-        )
+        return self.opening_balance(
+            session, period_start.year, local=local
+        ) + self.balance_movement(session, start_date, end_date, local=local)
 
     def statement(  # pylint: disable=too-many-locals
         self,
@@ -290,6 +380,7 @@ class Account(IsolatingMixin, Recyclable):
         start_date: datetime = None,
         end_date: datetime = None,
         schedule: bool = False,
+        local: bool = False,
     ) -> dict:
         # pylint: disable=line-too-long
         """
@@ -305,6 +396,11 @@ class Account(IsolatingMixin, Recyclable):
             schedule (bool): Whether to exclude assignable Transactions and only list
                 clearable Transactions with outstanding amounts. Assignments are included
                 through the end date.
+            local (bool): Whether to give a statement's amounts in the Entity's reporting
+                Currency instead of the Account's own Currency. A schedule is always in the
+                Account's own Currency, and gives each Transaction's outstanding amount in
+                the reporting Currency as well, as local_uncleared_amount, at the rate of
+                the Transaction. Defaults to False.
 
         Raises:
             InvalidAccountTypeError: If the Account type is not Receivable or Payable.
@@ -342,6 +438,7 @@ class Account(IsolatingMixin, Recyclable):
         start_date, end_date, period_start, period_id = get_dates(
             session, start_date, end_date
         )
+        local = not schedule and self.sums_local(local)
 
         statement = (
             {
@@ -353,7 +450,7 @@ class Account(IsolatingMixin, Recyclable):
             if schedule
             else {
                 "opening_balance": self._balance_before(
-                    session, start_date, period_start
+                    session, start_date, period_start, local=local
                 ),
                 "transactions": [],
                 "closing_balance": 0,
@@ -369,7 +466,6 @@ class Account(IsolatingMixin, Recyclable):
             transactions = (
                 session.query(Transaction)
                 .join(ledger, ledger.transaction_id == Transaction.id)
-                .filter(Transaction.currency_id == self.currency_id)
                 .filter(Transaction.transaction_date <= end_date)
                 .filter(
                     or_(
@@ -380,15 +476,23 @@ class Account(IsolatingMixin, Recyclable):
                 .filter(Transaction.entity_id == self.entity_id)
                 .filter(Ledger.entity_id == self.entity_id)
             )
+            if not local:
+                transactions = transactions.filter(
+                    Transaction.currency_id == self.currency_id
+                )
             if schedule:
                 transactions = transactions.filter(
                     Transaction.transaction_type.in_(Assignment.clearables)
                 )
 
+                # The Balances of the end date's Reporting Period, up to the
+                # end date: a mid-year Balance dated after it is left out,
+                # so no negative age can arise.
                 balances = (
                     session.query(Balance)
                     .filter(Balance.account_id == self.id)
                     .filter(Balance.reporting_period_id == period_id)
+                    .filter(Balance.transaction_date <= end_date)
                     .filter(Balance.entity_id == self.entity_id)
                     .order_by(Balance.transaction_date)
                 )
@@ -432,11 +536,19 @@ class Account(IsolatingMixin, Recyclable):
                         transaction.amount - cleared,
                         (end_date - transaction.transaction_date).days,
                     )
+                    transaction.local_uncleared_amount = money_quantize(
+                        Decimal(transaction.uncleared_amount)
+                        * Decimal(
+                            1
+                            if transaction.exchange_rate is None
+                            else transaction.exchange_rate
+                        )
+                    )
                     statement["total_amount"] += transaction.amount
                     statement["cleared_amount"] += transaction.cleared_amount
                     statement["uncleared_amount"] += transaction.uncleared_amount
                 else:
-                    contribution = transaction.contribution(session, self)
+                    contribution = transaction.contribution(session, self, local=local)
                     balance += contribution
                     transaction.balance = balance
 
@@ -461,12 +573,17 @@ class Account(IsolatingMixin, Recyclable):
         Raises:
             InvalidCategoryAccountTypeError: If the account type of the Account
                 does not match that of its assigned Category.
+            ForeignCurrencyAccountError: If the Account is being created in
+                a currency other than the Entity's reporting currency while
+                the Entity is not multi-currency.
 
         Returns:
             None
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Category,
+            Currency,
+            Entity,
         )
 
         self.name = self.name.title()
@@ -475,6 +592,31 @@ class Account(IsolatingMixin, Recyclable):
             or len(inspect(self).attrs.account_type.history.deleted) > 0
         ):
             self.account_code = self._get_account_code(session)
+
+        # M10: multi_currency means something. An Entity that is not
+        # multi-currency and has a reporting currency set takes no new
+        # Account in another currency, so the mixed sums the reports
+        # refuse cannot be created in the first place. An Entity with
+        # no reporting currency set behaves as before, so existing
+        # users are not broken. Only creation is refused; Accounts
+        # that already exist are left alone.
+        if inspect(self).pending and self.entity_id is not None:
+            entity = session.get(Entity, self.entity_id)
+            if (
+                entity is not None
+                and not entity.multi_currency
+                and entity.currency_id is not None
+                and self.currency_id != entity.currency_id
+            ):
+                reporting = session.get(Currency, entity.currency_id)
+                account_currency = session.get(Currency, self.currency_id)
+                raise ForeignCurrencyAccountError(
+                    entity.name,
+                    reporting.code if reporting is not None else entity.currency_id,
+                    account_currency.code
+                    if account_currency is not None
+                    else self.currency_id,
+                )
 
         if self.category_id:
             category = session.get(Category, self.category_id)

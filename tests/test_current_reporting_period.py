@@ -1,3 +1,10 @@
+# tests/test_current_reporting_period.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 from decimal import Decimal
 
@@ -56,5 +63,7 @@ def test_current_period_follows_the_year_start(session, freeze_today):
     cash_sale.line_items.add(line_item)
     session.flush()
     cash_sale.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assert cash_sale.is_posted

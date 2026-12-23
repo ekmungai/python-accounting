@@ -1,3 +1,10 @@
+# tests/test_reporting_period_repair.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
 
 import pytest
@@ -17,11 +24,15 @@ from python_accounting.utils import reporting_period_repair as repair_module
 from python_accounting.utils.reporting_period_repair import (
     CLOSED_PERIOD,
     MISSING_PERIOD,
+    REPAIR_CAVEAT,
     find,
     repair,
 )
 
 YEAR = datetime.now().year
+
+# find() warns with REPAIR_CAVEAT on every call; the caveat's own tests check it.
+pytestmark = pytest.mark.filterwarnings("ignore:Balances saved by versions up to 2.1.0")
 
 
 def _account(session, entity, currency, account_type, name):
@@ -129,8 +140,10 @@ def test_repair_relabels_the_only_period(session, entity, currency, freeze_today
     findings = find(session)
     assert len(findings.periods) == 1
     assert findings.periods[0].previous is None
-    assert findings.balances == []
+    assert not findings.balances
     assert repair(session, findings) == 1
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert list(_periods(session)) == [YEAR - 1]
     assert entity.reporting_period.status == ReportingPeriod.Status.OPEN
@@ -139,7 +152,7 @@ def test_repair_relabels_the_only_period(session, entity, currency, freeze_today
     assert balance.transaction_no.endswith(str(YEAR - 1))
     assert bank.closing_balance(session) == 50
 
-    assert find(session).periods == []
+    assert not find(session).periods
 
 
 def test_repair_restores_a_rolled_over_entity(
@@ -178,6 +191,8 @@ def test_repair_restores_a_rolled_over_entity(
     assert len(findings.balances) == 1
     assert bank.closing_balance(session) == 0  # nothing changes until repaired
     assert repair(session, findings) == 2
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert list(_periods(session)) == [YEAR - 1]
     assert running.status == ReportingPeriod.Status.OPEN
@@ -197,8 +212,8 @@ def test_repair_restores_a_rolled_over_entity(
     )
     session.flush()
 
-    assert find(session).periods == []
-    assert find(session).balances == []
+    assert not find(session).periods
+    assert not find(session).balances
 
 
 def test_period_count_is_reused_after_repair(session, entity, currency, old_rollover, freeze_today):
@@ -210,6 +225,8 @@ def test_period_count_is_reused_after_repair(session, entity, currency, old_roll
     session.commit()
     count = running.period_count
     repair(session, find(session))
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     freeze_today(YEAR, 8, 15)
     _account(session, entity, currency, Account.AccountType.BANK, "Bank")
@@ -235,11 +252,13 @@ def test_balance_of_a_begun_period_is_found_by_when_it_was_created(
     _set_created_at(session, correct, datetime(YEAR, 8, 10))
 
     findings = find(session)
-    assert findings.periods == []
+    assert not findings.periods
     assert [f.balance.id for f in findings.balances] == [balance.id]
     assert findings.balances[0].target.id == running.id
     assert bank.closing_balance(session) == 100
     assert repair(session, findings) == 1
+    # Explicit commit: repair no longer commits the session.
+    session.commit()
 
     assert balance.reporting_period_id == running.id
     assert correct.reporting_period_id == early.id
@@ -291,8 +310,8 @@ def test_january_year_is_not_checked(session, entity, currency, freeze_today):
     _balance(session, entity, bank)
 
     findings = find(session)
-    assert findings.periods == []
-    assert findings.balances == []
+    assert not findings.periods
+    assert not findings.balances
 
 
 def test_repair_rolls_back_on_failure(
@@ -313,3 +332,76 @@ def test_repair_rolls_back_on_failure(
         repair(session, find(session))
 
     assert balance.reporting_period_id == early.id
+
+
+def test_repair_is_visible_before_commit_and_not_committed(
+    session, entity, currency, freeze_today
+):
+    """The session sees the repair at once, and a rollback undoes it"""
+
+    freeze_today(YEAR, 3, 15)
+    entity.year_start = 7
+    session.commit()
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    balance = _balance(session, entity, bank)
+    period_id = entity.reporting_period_id
+
+    assert repair(session, find(session)) == 1
+
+    assert list(_periods(session)) == [YEAR - 1]
+    assert entity.reporting_period.interval()["start"] == datetime(YEAR - 1, 7, 1)
+    assert balance.transaction_no.endswith(str(YEAR - 1))
+
+    session.rollback()
+
+    assert list(_periods(session)) == [YEAR]
+    assert entity.reporting_period_id == period_id
+    assert balance.transaction_no.endswith(str(YEAR))
+
+
+def test_year_shift_keeps_balance_with_custom_transaction_no(
+    session, entity, currency, freeze_today
+):
+    """Shifting a premature period with no running period keeps custom Balance numbers."""
+
+    freeze_today(YEAR, 3, 15)
+    entity.year_start = 7
+    session.commit()
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    custom = _balance(session, entity, bank, transaction_no="CUSTOM-001")
+    default = _balance(session, entity, bank)
+    period_id = entity.reporting_period_id
+
+    assert repair(session, find(session)) == 1
+    session.commit()
+
+    assert list(_periods(session)) == [YEAR - 1]
+    assert custom.reporting_period_id == period_id
+    assert custom.transaction_no == "CUSTOM-001"
+    assert default.reporting_period_id == period_id
+    assert default.transaction_no == f"{bank.id}{currency.code}{YEAR - 1}"
+
+
+def test_find_warns_with_the_repair_caveat(  # pylint: disable=unused-argument
+    session, entity
+):
+    """find warns that Balances saved by versions up to 2.1.0 may be missed or listed by
+    mistake, as a warning the caller can filter, not text on the application's stdout"""
+
+    with pytest.warns(UserWarning) as warned:
+        find(session)
+
+    assert [str(warning.message) for warning in warned] == [REPAIR_CAVEAT]
+    assert warned[0].filename == __file__  # points at the caller, not the library
+
+
+def test_repair_writes_nothing_to_stdout(  # pylint: disable=unused-argument
+    session, entity, capsys
+):
+    """Neither step prints: the caveat comes once, as find's warning"""
+
+    with pytest.warns(UserWarning) as warned:
+        repair(session, find(session))
+
+    assert len(warned) == 1
+    assert capsys.readouterr().out == ""

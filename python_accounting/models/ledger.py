@@ -1,5 +1,5 @@
 # models/ledger.py
-# Copyright (C) 2024 - 2028 the PythonAccounting authors and contributors
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
 # <see AUTHORS file>
 #
 # This module is part of PythonAccounting and is released under
@@ -15,11 +15,69 @@ from copy import deepcopy
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, select
-from sqlalchemy.types import DECIMAL
+from sqlalchemy import String, ForeignKey, Enum, Index, select, update, func
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
+from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
+
+
+#: Sentinel for "no predecessor passed to get_hash": None is a real
+#: answer (the chain head has no predecessor), so the lookup must be
+#: told apart from a passed None.
+_UNSET = object()
+
+
+def _hash_input_values(source, predecessor_hash) -> list:
+    """The ordered hash-input values for a Ledger-like source.
+
+    `source` may be a Ledger instance or a Core row: both expose the
+    same field names. The transaction date is truncated to seconds
+    and the amount is rounded to 4 places, exactly as the entity
+    chain in #45 hashes them. This one list is the hash input for
+    `get_hash` and for the tail rehash, so the two can never drift
+    apart.
+
+    The rate and the amount in the reporting currency are appended
+    when the row was converted, that is unless the rate is 1 and the
+    local amount equals the amount. A row in the reporting currency
+    therefore hashes exactly as before #66, so every stored hash keeps
+    verifying with no rehash, while a converted row commits to its
+    rate and local amount. Changing either on a converted row, or
+    making a converted row look unconverted, changes the number of
+    values hashed and so the hash.
+    """
+    values = [
+        source.transaction_date.replace(microsecond=0),
+        source.entry_type,
+        round(Decimal(source.amount), 4).normalize(),
+        predecessor_hash,
+        source.entity_id,
+        source.transaction_id,
+        source.currency_id,
+        source.post_account_id,
+        source.folio_account_id,
+        source.line_item_id,
+        source.tax_id,
+    ]
+    rate = Decimal(1) if source.rate is None else Decimal(source.rate)
+    amount = round(Decimal(source.amount), 4)
+    local_amount = (
+        amount if source.local_amount is None else round(Decimal(source.local_amount), 4)
+    )
+    if rate != 1 or local_amount != amount:
+        values += [
+            round(rate, RATE_SCALE).normalize(),
+            local_amount.normalize(),
+        ]
+    return values
+
+
+def _digest_hash(algorithm, values) -> str:
+    """The hex digest of the comma-joined hash-input values."""
+    return getattr(hashlib, algorithm)(
+        ",".join(map(str, values)).encode()
+    ).hexdigest()
 
 
 class Ledger(  # pylint: disable=too-many-instance-attributes
@@ -28,6 +86,11 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     """Represents an entry in the Ledger. (Should never have to be invoked directly)."""
 
     __mapper_args__ = {"polymorphic_identity": "Ledger"}
+    __table_args__ = (
+        # The entity hash chain looks up the previous Ledger record of an Entity on every insert
+        # and verification: WHERE entity_id = ? AND id < ? ORDER BY id DESC LIMIT 1.
+        Index("ix_ledger_entity_id_id", "entity_id", "id"),
+    )
 
     id: Mapped[int] = mapped_column(ForeignKey("recyclable.id"), primary_key=True)
     """(int): The primary key of the ledger database record."""
@@ -35,10 +98,32 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
     """(datetime): The date of the Transaction associated with the Ledger."""
     entry_type: Mapped[StrEnum] = mapped_column(Enum(Balance.BalanceType))
     """(BalanceType): The side of the double entry to which the Ledger is posted."""
-    amount: Mapped[Decimal] = mapped_column(DECIMAL(precision=13, scale=4))
-    """(Decimal): The amount posted to the Ledger by the entry."""
+    amount: Mapped[Decimal] = mapped_column(amount_type())
+    """(Decimal): The amount posted to the Ledger by the entry, in the Ledger's Currency."""
+    rate: Mapped[Decimal] = mapped_column(rate_type(), default=1, server_default="1")
+    """(Decimal): The exchange rate of the Transaction when it was posted: reporting
+    Currency units per one unit of the Ledger's Currency."""
+    local_amount: Mapped[Decimal] = mapped_column(
+        amount_type(),
+        default=lambda context: context.get_current_parameters()["amount"],
+    )
+    """(Decimal): The amount in the Entity's reporting Currency: the amount times the rate,
+    rounded to 4 places. Reports add these. Defaults to the amount, as the rate defaults
+    to 1."""
     hash: Mapped[str] = mapped_column(String(500), nullable=True)
-    """(str): The encoded contents of the Ledger entry."""
+    """(str): The encoded contents of the Ledger entry.
+
+    Deliberately nullable: the hash is set in the same flush and
+    transaction that creates the row (AccountingSession after_flush),
+    so no other transaction ever sees a NULL hash, and the
+    verification walk flags any Ledger with a NULL hash as a failure.
+    """
+    previous_hash_id: Mapped[int] = mapped_column(
+        ForeignKey("ledger.id"), nullable=True
+    )
+    """(`int`, optional): The id of the previous Ledger in this Entity's
+    hash chain; None for the first Ledger of an Entity. The verification
+    walk follows this link instead of re-deriving it."""
     transaction_id: Mapped[int] = mapped_column(
         ForeignKey("transaction.id", ondelete="RESTRICT")
     )
@@ -83,6 +168,38 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
          {self.amount}"""
 
     @staticmethod
+    def amount_sum(local: bool = False):
+        """
+        The sum of Ledger amounts, as a query column labelled amount.
+
+        Args:
+            local (bool): Whether to add the amounts in the Entity's reporting Currency
+                instead of the amounts in each Ledger's Currency. Defaults to False.
+
+        Returns:
+            Label: The sum column.
+        """
+        return func.sum(  # pylint: disable=not-callable
+            Ledger.local_amount if local else Ledger.amount
+        ).label("amount")
+
+    @staticmethod
+    def _set_amount(ledger, amount, transaction: Transaction) -> None:
+        """Set the amount of a Ledger, and its rate and amount in the reporting Currency.
+
+        Both sides of a double entry get the same amount, so they get the same local
+        amount and the entry balances in the reporting Currency too.
+        """
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
+
+        rate = Decimal(1 if transaction.exchange_rate is None else transaction.exchange_rate)
+        ledger.amount = amount
+        ledger.rate = rate
+        ledger.local_amount = money_quantize(Decimal(amount) * rate)
+
+    @staticmethod
     def _allocate_amount(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         session, post, amount, posts, folios, transaction, entry_type
     ) -> None:
@@ -103,16 +220,15 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         )
 
         if folio_amount > amount:
-            ledger.amount = amount
+            Ledger._set_amount(ledger, amount, transaction)
             folios[0][1] -= amount
             amount = 0
         else:
-            ledger.amount = folio_amount
+            Ledger._set_amount(ledger, folio_amount, transaction)
             amount -= folio_amount
             folios.pop(0)
 
         session.add(ledger)
-        session.commit()
 
         return Ledger._allocate_amount(
             session, post, amount, posts, folios, transaction, entry_type
@@ -126,7 +242,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         transaction: Transaction,
         entry_type: Balance.BalanceType,
     ) -> None:
-        if posts == []:
+        if not posts:
             return None
         post, post_amount = posts[0]
         return Ledger._allocate_amount(
@@ -174,7 +290,16 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _post_simple(session, transaction: Transaction) -> None:
-        for line_item in transaction.line_items:
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            line_tax_amounts_for_items,
+        )
+
+        lines = list(transaction.line_items)
+        _, tax_amounts = line_tax_amounts_for_items(lines)
+        tax_by_line = {
+            id(line_item): amount for line_item, amount in zip(lines, tax_amounts)
+        }
+        for line_item in lines:
             amount = line_item.amount * line_item.quantity
             post, folio = Ledger._transaction_ledgers(transaction)
             post.transaction_id = folio.transaction_id = transaction.id
@@ -186,11 +311,10 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
             if line_item.tax_id:
                 tax_post, tax_folio = deepcopy(post), deepcopy(folio)
-                tax_post.amount = tax_folio.amount = (
-                    amount - (amount / (1 + line_item.tax.rate / Decimal("100")))
-                    if line_item.tax_inclusive
-                    else amount * line_item.tax.rate / 100
-                )
+                # The same quantized per-line tax the Transaction.tax summary
+                # reports, so the summary and the stored ledgers agree.
+                Ledger._set_amount(tax_post, tax_by_line[id(line_item)], transaction)
+                Ledger._set_amount(tax_folio, tax_by_line[id(line_item)], transaction)
                 tax_post.post_account_id = tax_folio.folio_account_id = (
                     line_item.account_id
                     if line_item.tax_inclusive
@@ -207,7 +331,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 session.flush()
 
             post.tax_id = folio.tax_id = line_item.tax_id
-            post.amount = folio.amount = amount
+            Ledger._set_amount(post, amount, transaction)
+            Ledger._set_amount(folio, amount, transaction)
 
             post.post_account_id = folio.folio_account_id = transaction.account_id
             post.folio_account_id = folio.post_account_id = line_item.account_id
@@ -216,12 +341,17 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             session.flush()
 
             session.add(folio)
-            session.commit()
+            session.flush()
 
     @staticmethod
     def post(session, transaction: Transaction) -> None:
         """
         Posts the Transaction to the ledger.
+
+        This method flushes but does not commit; the caller owns the
+        transaction and must commit when its unit of work is complete.
+        That way a posting that fails part-way leaves nothing
+        committed, and posting never commits unrelated pending work.
 
         Args:
             session (Session): The accounting session to which the Account belongs.
@@ -231,41 +361,169 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             Ledger._post_compound(session, transaction)
         else:
             Ledger._post_simple(session, transaction)
+        session.flush()
 
-    def get_hash(self, connection) -> None:
+    def get_predecessor(self, connection, locking=False):
+        """The previous Ledger in this Entity's hash chain.
+
+        The predecessor is the latest Ledger for the same Entity with a
+        smaller id, not the row at ``id - 1``: Ledger ids share the
+        recyclable id space with every other model, so ``id - 1`` is
+        very often a non-Ledger row or a gap. Only the predecessor's
+        id and hash are read: a Core connection returns raw columns
+        for an ORM select, so the entity itself is not loaded here.
+
+        Args:
+            connection (Connection): The database connection to read
+                the predecessor from.
+            locking (bool): Whether to use a locking read, which sees
+                the latest committed predecessor whatever the
+                transaction's snapshot. Defaults to False.
+
+        Returns:
+            Row | None: The predecessor's id and hash (``row.id``,
+                ``row.hash``), or None for the first Ledger of an
+                Entity.
         """
-        Calculate the hash of the Ledger.
+        query = (
+            select(Ledger.id, Ledger.hash)
+            .where(Ledger.entity_id == self.entity_id)
+            .where(Ledger.id < self.id)
+            .order_by(Ledger.id.desc())
+            .limit(1)
+        )
+        if locking:
+            # A locking read sees the latest committed predecessor
+            # whatever the transaction's snapshot (#56). Used when
+            # the hash is stored, not when it is verified.
+            query = query.with_for_update(read=True)
+        return connection.execute(query).first()
+
+    def get_hash(
+        self, connection, locking=False, chain=None, *, previous=_UNSET
+    ) -> str:
+        """Calculate the hash of the Ledger.
+
+        The hash input is the one the entity chain in #45 introduced,
+        extended for #66: the transaction date truncated to
+        seconds, the entry type, the amount rounded to 4 places, the
+        predecessor's hash (or the configured salt for the first
+        Ledger of an Entity), and the entity, transaction, currency,
+        post, folio, line item, and tax ids, then, for a row
+        converted from a foreign Currency, its rate and local amount
+        (see `_hash_input_values`). Existing rows keep verifying with
+        no migration and no rehash.
 
         Args:
             connection (Connection): The database connection of the accounting session
             to which the Ledger belongs.
+            locking (bool): Whether to read the previous Ledger record
+                with a locking read when it is looked up here, which
+                sees the latest committed record whatever the
+                transaction's snapshot. Used when the hash is stored,
+                not when it is verified. Defaults to False.
+            chain (str): The hash chain to hash under, 'legacy' or
+                'entity'. Defaults to the configured one.
+            previous (Row | None): Keyword only. The predecessor row,
+                already looked up by the caller (``row.id``,
+                ``row.hash``). When omitted it is looked up here. Only
+                used when the chain is ``entity``: in ``legacy`` mode
+                the row at ``id - 1`` is always used, as before.
 
         Returns:
-            None
+            str: The hex digest of the Ledger's contents.
         """
-        last = connection.execute(
-            select(Ledger).where(Ledger.id == self.id - 1)
-        ).fetchone()
+        algorithm = config.hashing["algorithm"]
 
-        return getattr(hashlib, config.hashing["algorithm"])(
-            ",".join(
-                list(
-                    map(
-                        str,
-                        [
-                            self.transaction_date.replace(microsecond=0),
-                            self.entry_type,
-                            round(Decimal(self.amount), 4).normalize(),
-                            last.hash if last else config.hashing["salt"],
-                            self.entity_id,
-                            self.transaction_id,
-                            self.currency_id,
-                            self.post_account_id,
-                            self.folio_account_id,
-                            self.line_item_id,
-                            self.tax_id,
-                        ],
-                    )
-                )
-            ).encode()
-        ).hexdigest()
+        if (chain or config.hashing.get("chain", "legacy")) == "entity":
+            if previous is _UNSET:
+                previous = self.get_predecessor(connection, locking=locking)
+            predecessor_hash = previous.hash if previous else config.hashing["salt"]
+        else:
+            last = connection.execute(
+                select(Ledger).where(Ledger.id == self.id - 1)
+            ).fetchone()
+            predecessor_hash = last.hash if last else config.hashing["salt"]
+
+        return _digest_hash(
+            algorithm, _hash_input_values(self, predecessor_hash)
+        )
+
+    @staticmethod
+    def rehash_from(connection, entity_id, start_id) -> None:
+        """Recompute the hash of a chain tail, in id order.
+
+        Every Ledger of the Entity with id >= ``start_id`` is
+        rehashed, together with its ``previous_hash_id``, using Core
+        reads and writes on the given connection. Only the hash and
+        the predecessor link are written: a rehash never touches
+        ``updated_at``, so erasing a Ledger does not mark its
+        successors as modified.
+
+        This exists only for the erase path in
+        ``SessionOverridesMixin.erase``: erasing a Ledger re-links
+        its successors against the new predecessor, and each
+        successor's hash takes its predecessor's hash as input, so
+        the tail must be rehashed for the chain to stay verifiable.
+        It is never run for an ordinary edit: a posted Ledger keeps
+        its hash, and an edit through the library fails verification
+        instead of being re-signed. In ``legacy`` mode each tail
+        row is rehashed against the row at ``id - 1``, as that
+        mode's hashes are computed; in ``entity`` mode the tail is
+        rehashed against the new predecessor chain.
+
+        Args:
+            connection (Connection): The database connection of the
+                accounting session.
+            entity_id (int): The Entity whose chain is rehashed.
+            start_id (int): The id of the first Ledger to rehash.
+        """
+        algorithm = config.hashing["algorithm"]
+        entity_chain = config.hashing.get("chain", "legacy") == "entity"
+        predecessor = connection.execute(
+            select(Ledger.id, Ledger.hash)
+            .where(Ledger.entity_id == entity_id)
+            .where(Ledger.id < start_id)
+            .order_by(Ledger.id.desc())
+            .limit(1)
+        ).first()
+        predecessor_id = predecessor.id if predecessor else None
+        predecessor_hash = (
+            predecessor.hash if predecessor else config.hashing["salt"]
+        )
+        tail = connection.execute(
+            select(
+                Ledger.id,
+                Ledger.transaction_date,
+                Ledger.entry_type,
+                Ledger.amount,
+                Ledger.entity_id,
+                Ledger.transaction_id,
+                Ledger.currency_id,
+                Ledger.post_account_id,
+                Ledger.folio_account_id,
+                Ledger.line_item_id,
+                Ledger.tax_id,
+                Ledger.rate,
+                Ledger.local_amount,
+            )
+            .where(Ledger.entity_id == entity_id)
+            .where(Ledger.id >= start_id)
+            .order_by(Ledger.id)
+        ).all()
+        for row in tail:
+            if not entity_chain:
+                last = connection.execute(
+                    select(Ledger.hash).where(Ledger.id == row.id - 1)
+                ).fetchone()
+                predecessor_hash = last.hash if last else config.hashing["salt"]
+            new_hash = _digest_hash(
+                algorithm, _hash_input_values(row, predecessor_hash)
+            )
+            connection.execute(
+                update(Ledger)
+                .where(Ledger.id == row.id)
+                .values(hash=new_hash, previous_hash_id=predecessor_id)
+            )
+            predecessor_id = row.id
+            predecessor_hash = new_hash

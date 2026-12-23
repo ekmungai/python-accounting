@@ -1,8 +1,21 @@
-from dateutil.relativedelta import relativedelta
+# tests/test_aging_schedule.py
+# Copyright (C) 2024 - present the PythonAccounting authors and contributors
+# <see AUTHORS file>
+#
+# This module is part of PythonAccounting and is released under
+# the MIT License: https://www.opensource.org/licenses/mit-license.php
+
 from datetime import datetime
+import pytest
+from dateutil.relativedelta import relativedelta
+from python_accounting.exceptions import (
+    MissingReportingPeriodError,
+    MixedCurrencyError,
+)
 from python_accounting.models import (
     Account,
     Balance,
+    Currency,
     Transaction,
     LineItem,
     Tax,
@@ -20,7 +33,8 @@ from python_accounting.reports import AgingSchedule
 
 
 def test_receivables_aging_schedule(session, entity, currency):
-    """Tests the allocation of receivable account balances into buckets based on the age of their outstanding transactions"""
+    """Tests the allocation of receivable account balances into buckets
+    based on the age of their outstanding transactions"""
 
     client = Account(
         name="test account one",
@@ -127,6 +141,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # partially clear current transaction
     transaction2 = ClientReceipt(
@@ -152,6 +168,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -189,6 +207,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 91 - 180 days transaction
     transaction4 = JournalEntry(
@@ -215,6 +235,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction5 = JournalEntry(
@@ -241,6 +263,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction6 = JournalEntry(
@@ -267,6 +291,8 @@ def test_receivables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
 
@@ -293,7 +319,8 @@ def test_receivables_aging_schedule(session, entity, currency):
 
 
 def test_payables_aging_schedule(session, entity, currency):
-    """Tests the allocation of payables account balances into buckets based on the age of their outstanding transactions"""
+    """Tests the allocation of payables account balances into buckets
+    based on the age of their outstanding transactions"""
 
     supplier = Account(
         name="test account one",
@@ -400,6 +427,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # partially clear current transaction
     transaction2 = SupplierPayment(
@@ -425,6 +454,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction2.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     assignment1 = Assignment(
         assignment_date=datetime.now(),
@@ -461,6 +492,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction3.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 91 - 180 days transaction
     transaction4 = JournalEntry(
@@ -486,6 +519,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction4.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 181 - 270 days transaction
     transaction5 = JournalEntry(
@@ -511,6 +546,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction5.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     # 271 - 365 days transaction
     transaction6 = JournalEntry(
@@ -536,6 +573,8 @@ def test_payables_aging_schedule(session, entity, currency):
     session.flush()
 
     transaction6.post(session)
+    # Explicit commit: posting no longer commits the session.
+    session.commit()
 
     schedule = AgingSchedule(session, Account.AccountType.PAYABLE)
 
@@ -559,3 +598,160 @@ def test_payables_aging_schedule(session, entity, currency):
     assert schedule.accounts[1].balances["181 - 270 days"] == 0
     assert schedule.accounts[1].balances["271 - 365 days"] == 83
     assert schedule.accounts[1].balances["365+ (bad debts)"] == 0
+
+
+@pytest.mark.parametrize(
+    "age,expected_bracket",
+    [
+        (30, "current"),
+        (31, "31 - 90 days"),
+        (90, "31 - 90 days"),
+        (91, "91 - 180 days"),
+        (180, "91 - 180 days"),
+        (181, "181 - 270 days"),
+        (270, "181 - 270 days"),
+        (271, "271 - 365 days"),
+    ],
+)
+def test_aging_schedule_boundary_ages(
+    session, entity, currency, post_document, age, expected_bracket
+):
+    """L10: each bracket edge lands in the expected bucket.
+
+    The schedule takes the first bracket whose max age is at least the
+    transaction age (maxima 30, 90, 180, 270, 365 from config.toml), so
+    an age of exactly 30 is current while 31 is 31-90 days, and so on.
+    Before this test the suite pinned only the 365 boundary, so an
+    off-by-one at 30, 90, 180 or 270 would not have been caught.
+
+    A posted invoice is used, not a raw Balance row: Balance.validate
+    requires a Balance's date to precede its reporting period, so a
+    Balance dated 30 days ago is rejected outright.
+    """
+    client = Account(
+        name="test account one",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="test account two",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all(
+        [
+            client,
+            revenue,
+            ReportingPeriod(
+                calendar_year=datetime.now().year - 1,
+                period_count=2,
+                entity_id=entity.id,
+            ),
+        ]
+    )
+    session.commit()
+
+    post_document(
+        ClientInvoice,
+        client,
+        revenue,
+        datetime.now() - relativedelta(days=age),
+        "100",
+    )
+
+    schedule = AgingSchedule(session, Account.AccountType.RECEIVABLE)
+
+    assert schedule.balances[expected_bracket] == 100
+    assert schedule.accounts[0].balances[expected_bracket] == 100
+    # Each transaction takes exactly one bracket, and the buckets sum to
+    # the outstanding total.
+    assert sum(schedule.balances.values()) == 100
+    for bracket, total in schedule.balances.items():
+        if bracket != expected_bracket:
+            assert total == 0
+
+
+@pytest.mark.usefixtures("entity", "currency")
+def test_aging_schedule_error_case(session):
+    """M19: an ageing schedule for a date with no reporting period
+    raises instead of rendering. The entity has a reporting period
+    only for the current year, so June 1999 has none."""
+    with pytest.raises(MissingReportingPeriodError):
+        AgingSchedule(
+            session,
+            Account.AccountType.RECEIVABLE,
+            end_date=datetime(1999, 6, 30),
+        )
+
+
+@pytest.mark.parametrize(
+    "account_type",
+    [Account.AccountType.RECEIVABLE, Account.AccountType.PAYABLE],
+)
+def test_aging_schedule_empty_period(session, entity, currency, account_type):
+    """M19: a period with an account but no outstanding transactions
+    renders zeros, not an error. Every bracket is zero and no account
+    is listed."""
+    account = Account(
+        name="test account",
+        account_type=account_type,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add(account)
+    session.commit()
+
+    schedule = AgingSchedule(session, account_type)
+
+    assert not schedule.accounts
+    for total in schedule.balances.values():
+        assert total == 0
+    assert sum(schedule.balances.values()) == 0
+
+
+def test_aging_schedule_multi_currency_refusal(
+    session, entity, currency, post_document
+):
+    """M19: with no reporting currency, a multi-currency entity is
+    refused, not summed. A 100 USD client invoice and a 100 EUR
+    client invoice must raise MixedCurrencyError naming both
+    currencies (M10). With a reporting currency the schedule adds
+    converted amounts instead (#66)."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    usd_client = Account(
+        name="USD Client",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_client = Account(
+        name="EUR Client",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    usd_revenue = Account(
+        name="USD Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([usd_client, eur_client, usd_revenue, eur_revenue])
+    session.flush()
+    post_document(ClientInvoice, usd_client, usd_revenue, datetime.now(), "100")
+    post_document(ClientInvoice, eur_client, eur_revenue, datetime.now(), "100")
+
+    with pytest.raises(MixedCurrencyError) as excinfo:
+        AgingSchedule(session, Account.AccountType.RECEIVABLE)
+    assert "USD" in str(excinfo.value)
+    assert "EUR" in str(excinfo.value)
