@@ -27,6 +27,7 @@ from python_accounting.exceptions import (
     MixedCurrencyError,
     ForeignCurrencyAccountError,
     InvalidStatementCategoryError,
+    InvalidCategoryError,
 )
 from python_accounting.utils.dates import get_dates
 from python_accounting.utils.rounding import money_quantize
@@ -785,7 +786,14 @@ class Account(IsolatingMixin, Recyclable):
                 )
 
         if self.category_id:
-            category = session.get(Category, self.category_id)
+            # Looked up without isolation so a Category of another
+            # Entity, which the filtered lookup hid and then crashed
+            # on, is refused with a domain error instead.
+            category = session.get(
+                Category, self.category_id, ignore_isolation=True
+            )
+            if category is None or category.entity_id != self.entity_id:
+                raise InvalidCategoryError(self.category_id)
             if self.account_type != category.category_account_type:
                 raise InvalidCategoryAccountTypeError(
                     self.account_type.value, category.category_account_type.value

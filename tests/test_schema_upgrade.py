@@ -26,6 +26,12 @@ from tests.schema_2_1_0 import metadata as old_metadata
 def _drop_everything(engine):
     """Whatever the tables' constraints are called."""
     with engine.begin() as connection:
+        if engine.dialect.name == "sqlite":
+            # SQLite connections enforce foreign keys since
+            # get_session switched the pragma on, and the Entity and
+            # Currency tables refer to each other, so no drop order
+            # works. The other dialects drop the constraints below.
+            connection.execute(text("PRAGMA foreign_keys=OFF"))
         inspector = inspect(connection)
         names = [name for name in Base.metadata.tables if inspector.has_table(name)]
         if engine.dialect.name != "sqlite":

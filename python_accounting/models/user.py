@@ -10,9 +10,12 @@ Represents an authenicatable User with access to an Entity.
 
 """
 
+import re
+
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import String
+from sqlalchemy import String, select
 from python_accounting.mixins import IsolatingMixin
+from python_accounting.exceptions import InvalidUserError
 from .base import Base
 
 
@@ -26,3 +29,46 @@ class User(IsolatingMixin, Base):
 
     def __repr__(self) -> str:
         return f"{self.name} <{self.email}>"
+
+    def validate(self, session) -> None:
+        """
+        Validates the User properties.
+
+        Args:
+            session (Session): The accounting session to which the User belongs.
+
+        Raises:
+            InvalidUserError: If the name is empty, the email does not
+                look like an email address, or the Entity already has
+                a User with that email. The same email in another
+                Entity is a different User and is allowed.
+
+        Returns:
+            None
+        """
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise InvalidUserError("the name must not be empty.")
+        if not isinstance(self.email, str) or not re.fullmatch(
+            r"[^@\s]+@[^@\s]+\.[^@\s]+", self.email
+        ):
+            raise InvalidUserError(
+                f"the email must be an email address, not {self.email!r}."
+            )
+        duplicate = session.scalar(
+            select(User.id)
+            .where(User.entity_id == self.entity_id)
+            .where(User.email == self.email)
+            .where(User.id != self.id)
+            .execution_options(ignore_isolation=True)
+        )
+        pending = any(
+            other is not self
+            and isinstance(other, User)
+            and other.entity_id == self.entity_id
+            and other.email == self.email
+            for other in session.new
+        )
+        if duplicate is not None or pending:
+            raise InvalidUserError(
+                f"this Entity already has a User with email {self.email}."
+            )

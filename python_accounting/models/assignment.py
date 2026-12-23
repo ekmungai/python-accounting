@@ -15,7 +15,7 @@ from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import ForeignKey, func, String, inspect
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.models.base import amount_type
+from python_accounting.models.base import amount_type, check_amount
 from python_accounting.models import Balance, Transaction, Base
 from python_accounting.config import config
 from python_accounting.exceptions import (
@@ -36,7 +36,6 @@ from python_accounting.exceptions import (
     PostedExchangeDifferenceError,
     ExchangeDifferenceDateError,
     MissingReportingPeriodError,
-    FloatAmountError,
     CarriedForwardBalanceError,
 )
 from python_accounting.utils.rounding import money_quantize
@@ -378,8 +377,7 @@ class Assignment(IsolatingMixin, Base):
         """
         # pylint: enable=line-too-long
         # L2: a float amount is rejected, as a float Line Item amount is.
-        if isinstance(self.amount, float):
-            raise FloatAmountError(self.__class__.__name__, "amount")
+        check_amount(self.amount, self.__class__.__name__, "amount")
 
         if self.amount < 0:
             raise NegativeValueError(self.__class__.__name__)

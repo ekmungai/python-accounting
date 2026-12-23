@@ -15,13 +15,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, ForeignKey, func, select
 from sqlalchemy.types import DECIMAL
 from python_accounting.mixins import IsolatingMixin
+from python_accounting.models.base import check_amount
 from python_accounting.models import Recyclable, Account
 from python_accounting.exceptions import (
     NegativeValueError,
     MissingTaxAccountError,
     InvalidTaxAccountError,
     HangingTransactionsError,
-    FloatAmountError,
     PostedRecordError,
 )
 
@@ -73,8 +73,7 @@ class Tax(IsolatingMixin, Recyclable):
         # pylint: enable=line-too-long
         # L2: a float rate is rejected at the validation boundary,
         # naming the field, rather than being coerced silently.
-        if isinstance(self.rate, float):
-            raise FloatAmountError(self.__class__.__name__, "rate")
+        check_amount(self.rate, self.__class__.__name__, "rate")
 
         changed = self.changed_fields(session, "rate", "account_id", "entity_id")
         if changed and self._is_posted(session):

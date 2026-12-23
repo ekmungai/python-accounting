@@ -14,10 +14,9 @@ from decimal import Decimal
 from sqlalchemy import ForeignKey, or_, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.models.base import rate_type
+from python_accounting.models.base import check_amount, rate_type
 from python_accounting.models import Recyclable
 from python_accounting.exceptions import (
-    FloatAmountError,
     InvalidExchangeRateError,
     MissingExchangeRateError,
     OverlappingExchangeRateError,
@@ -132,8 +131,7 @@ class ExchangeRate(IsolatingMixin, Recyclable):
 
         # L2: a float rate is rejected, as a float Tax rate is, rather
         # than carrying its binary expansion into converted amounts.
-        if isinstance(self.rate, float):
-            raise FloatAmountError(self.__class__.__name__, "rate")
+        check_amount(self.rate, self.__class__.__name__, "rate")
 
         if self.rate is None or Decimal(self.rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")

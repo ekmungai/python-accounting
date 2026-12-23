@@ -35,12 +35,11 @@ from python_accounting.exceptions import (
     MissingLineItemError,
     PostedTransactionError,
     InvalidTransactionTypeError,
-    FloatAmountError,
     InvalidExchangeRateError,
     TransactionCurrencyError,
     UnavailableAccountError,
 )
-from python_accounting.models.base import amount_type, rate_type
+from python_accounting.models.base import amount_type, check_amount, rate_type
 from python_accounting.models import Recyclable, Account, ReportingPeriod, LineItem
 
 
@@ -681,8 +680,7 @@ class Transaction(IsolatingMixin, Recyclable):
 
         # L2: a float rate is rejected, as a float Tax rate is, rather
         # than carrying its binary expansion into converted amounts.
-        if isinstance(self.exchange_rate, float):
-            raise FloatAmountError(self.__class__.__name__, "exchange_rate")
+        check_amount(self.exchange_rate, self.__class__.__name__, "exchange_rate")
 
         entity = session.get(Entity, self.entity_id)
         if entity.currency_id is None or self.currency_id == entity.currency_id:

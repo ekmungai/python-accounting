@@ -29,6 +29,22 @@
   flow (IAS 7.28). The net change in cash is the same as before,
   except for those exchange differences.
 
+### Fixes
+
+- Small validation gaps are closed. An empty or non-string hashing
+  salt is refused by `configure_hashing` and when `config.toml`
+  loads, keyed or not; keyed hashes already refused a blank salt.
+  An Account naming a Category of another Entity, or one that
+  does not exist, raises `InvalidCategoryError` instead of crashing.
+  SQLite connections from `get_session` and `get_async_session`
+  enforce foreign keys, so orphan rows no longer commit. A
+  Currency code must be three capital letters and unique within
+  its Entity, and a User email must look like an email address
+  and be unique within its Entity
+  (`InvalidCurrencyError`, `InvalidUserError`). Infinity, NaN and
+  boolean amounts, quantities and rates are refused with
+  `InvalidAmountError`, as floats already were.
+
 ### Upgrading
 
 - Back the database up and run `schema_upgrade.upgrade(session)` to add

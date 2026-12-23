@@ -14,7 +14,7 @@ from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import Boolean, String, ForeignKey, Enum, false, inspect, select
-from python_accounting.models.base import amount_type, rate_type
+from python_accounting.models.base import amount_type, check_amount, rate_type
 from python_accounting.models import (
     Recyclable,
     Account,
@@ -30,7 +30,6 @@ from python_accounting.exceptions import (
     NegativeValueError,
     InvalidBalanceDateError,
     InvalidExchangeRateError,
-    FloatAmountError,
 )
 from python_accounting.mixins import IsolatingMixin, ClearingMixin
 
@@ -307,10 +306,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         # L2: a float amount is rejected at the validation boundary,
         # naming the field, rather than being coerced silently.
-        if isinstance(self.amount, float):
-            raise FloatAmountError(self.__class__.__name__, "amount")
-        if isinstance(self.exchange_rate, float):
-            raise FloatAmountError(self.__class__.__name__, "exchange_rate")
+        check_amount(self.amount, self.__class__.__name__, "amount")
+        check_amount(self.exchange_rate, self.__class__.__name__, "exchange_rate")
 
         # A Balance belongs to the period it was entered in, whenever it is next saved
         if self.id is None and not self.carried_forward:
