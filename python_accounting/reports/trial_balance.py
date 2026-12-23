@@ -28,6 +28,7 @@ class TrialBalance(FinancialStatement):
         super().__init__(session)
 
         self._get_sections(None, self.end_date)
+        self._refuse_unreported_types(self.config)
 
         # Debits
         self.result_amounts[self.results.DEBIT.name] = self.balances["debit"]

@@ -13,7 +13,7 @@ from enum import Enum
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey, UniqueConstraint, select
+from sqlalchemy import Enum as EnumType, ForeignKey, UniqueConstraint, select
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import (
     DuplicateReportingPeriodError,
@@ -53,7 +53,9 @@ class ReportingPeriod(IsolatingMixin, Recyclable):
     """(int): The calendar year associated with the ReportingPeriod."""
     period_count: Mapped[int] = mapped_column()
     """(int): The number of periods since the system has been in use by the Entity."""
-    status: Mapped[Status] = mapped_column(default=Status.OPEN, active_history=True)
+    status: Mapped[Status] = mapped_column(
+        EnumType(Status), default=Status.OPEN, active_history=True
+    )
     """(ReportingPeriod.Status): The status of the Reporting Period."""
 
     _status_reason = None  # read by the session when it records a change of status

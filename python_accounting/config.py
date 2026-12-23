@@ -7,8 +7,9 @@
 
 """
 This module provides the configuration for python accounting. Its properties are populated from 
-`config.toml <https://github.com/ekmungai/python-accounting/blob/main/config.toml>`__ by default and 
-should be adequate for most settings, but there are a few methods for overriding the database, 
+`config.toml
+<https://github.com/ekmungai/python-accounting/blob/main/python_accounting/config.toml>`__
+by default and should be adequate for most settings, but there are a few methods for overriding the database, 
 hashing and dates configurations. The library only reads the `config` object defined here, so 
 more extensive custom configurations should change its attributes rather than create another
 instance of the class.
@@ -58,6 +59,9 @@ class Config:
             not filtered, as with queries. A bulk DELETE of a recyclable model leaves its
             `recyclable` row.
             Defaults to false.
+            schema (str): The database schema of the library's tables, so that they do not
+            clash with the application's own `user` or `transaction` table. Read when the
+            models are imported. Not set by default. Not supported by SQLite.
         }
     """
     hashing: dict
@@ -199,7 +203,7 @@ class Config:
 
 
 default_configuration = os.path.join(
-    pathlib.Path(__file__).parent.parent.resolve(), "config.toml"
+    pathlib.Path(__file__).parent.resolve(), "config.toml"
 )
 config = Config(config_file=default_configuration)
 """The default configuration"""

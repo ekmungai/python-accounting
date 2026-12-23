@@ -133,6 +133,16 @@
 
 ### Added
 
+- `to_dict` and `to_json` on every report and the aging schedule give
+  its amounts as plain data, with the Accounts behind each line.
+  Amounts are strings, so no digit is lost to a float.
+- `get_async_session` gives an `AsyncSession` around the accounting
+  session. `AccountingSession` accepts the other arguments of
+  SQLAlchemy's `Session`, which `AsyncSession` needs.
+- The `schema` setting under `[database]` puts the library's tables
+  in a schema of their own on PostgreSQL and MySQL.
+- The package is marked as typed (`py.typed`), so type checkers read
+  its annotations.
 - A record of who did what. Set `session.user` to a saved `User`, and
   Transactions keep who recorded them (`created_by`) and who posted
   them (`posted_by`), deleted records who deleted them
@@ -232,6 +242,15 @@
 
 ### Changed
 
+- Reports read the balances of all their Accounts in a few queries
+  rather than about six for each Account.
+- The trial balance and the balance sheet raise
+  `UnreportedAccountTypeError` when an Account type with a balance is
+  in none of the report sections, for example one added to the
+  configuration. They used to leave its amounts out and not balance.
+- `config.toml` is installed inside the package,
+  `python_accounting/config.toml`, rather than at the top level of
+  site-packages, where another package's file could replace it.
 - The test suite uses `hypothesis` for property tests of the rounding;
   it is in the `test` dependency group, which `poetry install` installs.
 - The Ledger hash is now assigned by an AccountingSession-scoped `after_flush` hook instead of a mapper-global `after_insert` listener, and `updated_at` is refreshed by an AccountingSession-scoped `before_flush` hook instead of a mapper-global `before_update` listener. A plain SQLAlchemy Session therefore gets no Ledger hash and no `updated_at` refresh, as the session-listener docstring promises. The `hash` column stays nullable on purpose: the hash is set in the same flush and transaction that creates the row, so no other transaction ever sees a NULL hash.

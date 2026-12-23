@@ -14,12 +14,14 @@ dependencies = [
 ]
 
 [tool.poetry]
-packages = [{include = "python_accounting"}, {include = "config.toml"}]
+packages = [{include = "python_accounting"}]
 
 [tool.poetry.group.test.dependencies]
 pytest = "^9.2.0"
 hypothesis = "^6.0"
 pytest-cov = "^7.0.0"
+aiosqlite = "^0.22.1"
+greenlet = "^3.0"
 
 [tool.poetry.group.dev.dependencies]
 sphinx-autoapi = "^3.9.0"

@@ -25,7 +25,7 @@ class SessionOverridesMixin:
     Session overrides class.
     """
 
-    user: User = None
+    user: User | None = None
     """
     (`User`, optional): The User the session acts for. Set it to have the Transactions that
     are recorded and posted, the records deleted and the Reporting Periods whose status
@@ -33,7 +33,7 @@ class SessionOverridesMixin:
     """
 
     @property
-    def user_id(self) -> int:
+    def user_id(self) -> int | None:
         """
         The id of the User the session acts for, None if it has none.
 

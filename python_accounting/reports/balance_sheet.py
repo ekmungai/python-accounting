@@ -29,21 +29,9 @@ class BalanceSheet(FinancialStatement):
     Accounts = StrEnum(
         "Accounts",
         {
-            a.name: a.value
-            for a in [
-                Account.AccountType.NON_CURRENT_ASSET,
-                Account.AccountType.CONTRA_ASSET,
-                Account.AccountType.INVENTORY,
-                Account.AccountType.BANK,
-                Account.AccountType.CURRENT_ASSET,
-                Account.AccountType.RECEIVABLE,
-                Account.AccountType.NON_CURRENT_LIABILITY,
-                Account.AccountType.CONTROL,
-                Account.AccountType.CURRENT_LIABILITY,
-                Account.AccountType.PAYABLE,
-                Account.AccountType.EQUITY,
-                Account.AccountType.RECONCILIATION,
-            ]
+            account_type: Account.AccountType[account_type].value
+            for section in configuration.reports["balance_sheet"]["sections"].values()
+            for account_type in section["account_types"]
         },
     )
     """(Account.AccountType): The Account types allowed to be in included in the report."""
@@ -60,6 +48,7 @@ class BalanceSheet(FinancialStatement):
         super().__init__(session)
 
         self._get_sections(None, self.end_date)
+        self._refuse_unreported_types(self.config, IncomeStatement.config)
 
         # Current and non-current subtotals (IAS 1; under US GAAP the
         # classified balance sheet is common practice, ASC 210). The

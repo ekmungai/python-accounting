@@ -13,12 +13,19 @@ docs/presentation_mapping.md maps each statement to the standard
 paragraphs and lists the gaps and the parts left to the preparer.
 
 """
+import json
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
+from sqlalchemy import select
 from sqlalchemy.orm.session import Session
 from python_accounting.config import config as configuration
-from python_accounting.exceptions import MixedCurrencyError
-from python_accounting.models import Account
+from python_accounting.exceptions import (
+    MixedCurrencyError,
+    UnreportedAccountTypeError,
+)
+from python_accounting.models import Account, Currency
+from python_accounting.utils.rounding import money_quantize
 
 
 def refuse_mixed_currencies(currencies) -> None:
@@ -42,6 +49,35 @@ def refuse_mixed_currencies(currencies) -> None:
         raise MixedCurrencyError(currencies)
 
 
+def report_currency(session, currencies):
+    """The Currency of a report's amounts, None if it has no amounts or reporting Currency."""
+    if session.entity.currency is not None:
+        return session.entity.currency
+    if len(currencies) != 1:
+        return None
+    return session.scalars(
+        select(Currency)
+        .where(Currency.entity_id == session.entity.id)
+        .where(Currency.code == next(iter(currencies)))
+    ).first()
+
+
+def report_header(session, currencies) -> dict:
+    """What the data of every report starts with: its Entity and the currency's code."""
+    currency = report_currency(session, currencies)
+    return {
+        "entity": {"id": session.entity.id, "name": session.entity.name},
+        "currency": currency.code if currency else None,
+    }
+
+
+def amount_text(session, currencies, amount) -> str:
+    """An amount of a report as text, rounded to the decimal places of its currency."""
+    currency = report_currency(session, currencies)
+    places = currency.decimal_places if currency else None
+    return f"{money_quantize(Decimal(amount), places):f}"
+
+
 # pylint: disable=too-few-public-methods
 # pylint: disable=too-many-instance-attributes
 class FinancialStatement:
@@ -52,6 +88,9 @@ class FinancialStatement:
     """(str): The configuration section for the report."""
     end_date: datetime
     """(datetime): The latest transaction date for Transaction amounts to be included in the report."""
+
+    _is_for_a_period = False
+    """(bool): Whether the report is on a period, rather than as at its end date."""
 
     # printing
     printout: tuple
@@ -100,6 +139,127 @@ class FinancialStatement:
         """(dict): The amounts results of the report."""
 
         self.balances.update({"debit": 0, "credit": 0})
+
+    def _refuse_unreported_types(self, *reports) -> None:
+        """
+        Refuse to leave out an Account type that has a balance.
+
+        A type added to the configuration has to be added to the report sections as well.
+        Without this check its amounts would be missing and the report not balance.
+
+        Args:
+            *reports (str): The configuration sections of the reports that together show
+                every Account type.
+
+        Raises:
+            UnreportedAccountTypeError: If a type in none of their sections has a balance.
+        """
+        reported = {
+            account_type
+            for report in reports
+            for section in configuration.reports[report]["sections"].values()
+            for account_type in section["account_types"]
+        }
+        types = [
+            kind.name for kind in Account.AccountType if kind.name not in reported
+        ]
+        if types and (
+            categories := Account.section_balances(
+                self.session, types, None, self.end_date
+            )["categories"]
+        ):
+            raise UnreportedAccountTypeError(
+                sorted(
+                    {
+                        account.account_type.name
+                        for category in categories.values()
+                        for account in category["accounts"]
+                    }
+                ),
+                reports,
+            )
+
+    def to_dict(self) -> dict:
+        # pylint: disable=line-too-long
+        """
+        The report as plain data, ready for `json.dumps`.
+
+        Amounts are strings, so no digit is lost to a float, rounded to the decimal places of
+        their currency. The amounts of the sections are as the Ledger holds them, debits
+        positive; the results are as the report prints them.
+
+        Returns:
+            dict: The report.
+                - report (str): The configuration section of the report, e.g. balance_sheet.
+                - title (str): The title of the report.
+                - entity (dict): The id and name of the Entity.
+                - currency (str): The code of the currency of the amounts, None if there are none.
+                - start_date (str): The ISO 8601 date the report starts on, for a report on a period.
+                - end_date (str): The ISO 8601 date the report ends on.
+                - sections (dict): The label, total and lines of each section. A line has its label, amount and Accounts.
+                - results (dict): The label and amount of each result.
+        """
+        # pylint: enable=line-too-long
+        data = {
+            "report": self.config,
+            "title": self.title,
+            **report_header(self.session, self.currencies),
+            "end_date": self.end_date.date().isoformat(),
+            "sections": {
+                section.name: {
+                    "label": section.value,
+                    "total": self._amount(self.totals[section.name]),
+                    "lines": [
+                        self._line(section.name, label, amount)
+                        for label, amount in self.balances[section.name].items()
+                    ],
+                }
+                for section in self.sections
+            },
+            "results": {
+                result.name: {
+                    "label": result.value,
+                    "amount": self._amount(self.result_amounts[result.name]),
+                }
+                for result in self.results
+                if result.name in self.result_amounts
+            },
+        }
+        if self._is_for_a_period:
+            data["start_date"] = self.start_date.date().isoformat()
+        return data
+
+    def to_json(self, **kwargs) -> str:
+        """
+        The report as JSON (see `to_dict`).
+
+        Args:
+            **kwargs: Passed on to `json.dumps`, e.g. `indent=2`.
+
+        Returns:
+            str: The JSON document.
+        """
+        return json.dumps(self.to_dict(), **kwargs)
+
+    def _amount(self, amount) -> str:
+        return amount_text(self.session, self.currencies, amount)
+
+    def _line(self, section, label, amount) -> dict:
+        return {
+            "label": label,
+            "amount": self._amount(amount),
+            "accounts": [
+                {
+                    "id": account.id,
+                    "code": account.account_code,
+                    "name": account.name,
+                    "category": category["name"],
+                    "amount": self._amount(account_amount),
+                }
+                for category in self.accounts[section].get(label, {}).values()
+                for account, account_amount in category["amounts"]
+            ],
+        }
 
     def __str__(self) -> str:
         template = "{}\n" * len(self.printout)

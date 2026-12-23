@@ -10,11 +10,17 @@ Represents amounts oustanding to/from suppliers/clients, grouped by their age.
 
 """
 
+import json
 from datetime import datetime
 from python_accounting.models import Account
 from python_accounting.config import config
-from python_accounting.reports.financial_statement import refuse_mixed_currencies
+from python_accounting.reports.financial_statement import (
+    amount_text,
+    refuse_mixed_currencies,
+    report_header,
+)
 from python_accounting.utils.dates import get_dates
+from python_accounting.utils.rounding import money_quantize
 
 
 # pylint: disable=too-few-public-methods
@@ -69,7 +75,10 @@ class AgingSchedule:
         self.accounts = []
         self.balances = {k: 0 for k, v in self.brackets.items()}
         _, self.end_date, _, _ = get_dates(session, None, end_date)
-        currencies = set()
+        currencies = self.currencies = set()
+        self.session = session
+        # Kept apart from the Accounts, whose attributes the next schedule replaces.
+        self._account_balances = []
 
         for account, transactions in [
             (
@@ -88,9 +97,56 @@ class AgingSchedule:
                 account.balances = {k: 0 for k, v in self.brackets.items()}
                 self._allocate_balances(transactions, account)
                 self.accounts.append(account)
+                self._account_balances.append((account, account.balances))
         # M10: the schedule adds up the outstanding amounts of the accounts it
         # reports, so it refuses when they are in more than one currency.
         refuse_mixed_currencies(currencies)
+
+    def to_dict(self) -> dict:
+        """
+        The schedule as plain data, ready for `json.dumps`. Amounts are strings, so no digit
+        is lost to a float. The totals are in the reporting currency if the Entity has one,
+        and each Account's amounts in its own.
+
+        Returns:
+            dict: The account type, Entity, currency, end date, and the outstanding amounts by
+            age bracket, in total under `balances` and for each of the `accounts`.
+        """
+        return {
+            "report": "aging_schedule",
+            "account_type": self.account_type.value,
+            **report_header(self.session, self.currencies),
+            "end_date": self.end_date.date().isoformat(),
+            "balances": {
+                bracket: amount_text(self.session, self.currencies, amount)
+                for bracket, amount in self.balances.items()
+            },
+            "accounts": [
+                {
+                    "id": account.id,
+                    "code": account.account_code,
+                    "name": account.name,
+                    "currency": account.currency.code,
+                    "balances": {
+                        bracket: f"{money_quantize(amount, account.currency.decimal_places):f}"
+                        for bracket, amount in balances.items()
+                    },
+                }
+                for account, balances in self._account_balances
+            ],
+        }
+
+    def to_json(self, **kwargs) -> str:
+        """
+        The schedule as JSON (see `to_dict`).
+
+        Args:
+            **kwargs: Passed on to `json.dumps`, e.g. `indent=2`.
+
+        Returns:
+            str: The JSON document.
+        """
+        return json.dumps(self.to_dict(), **kwargs)
 
     def __repr__(self) -> str:
         return f"{self.account_type} Aging Schedule as at {str(self.end_date)}"

@@ -131,7 +131,11 @@ class Base(DeclarativeBase):
     # The name is per table, column, and referred table, so it is
     # unique on every backend, including MySQL, which needs
     # constraint names unique across the schema.
+    #
+    # The schema is the configured one, if any. Foreign keys that name
+    # only a table are looked up in the same schema.
     metadata = MetaData(
+        schema=config.database.get("schema"),
         naming_convention={
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
         }

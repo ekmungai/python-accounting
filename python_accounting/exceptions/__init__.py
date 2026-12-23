@@ -788,3 +788,23 @@ class UnsavedUserError(AccountingExeption):
     def __init__(self) -> None:
         self.message = "Save the User before setting it as the session's user."
         super().__init__()
+
+
+class UnreportedAccountTypeError(AccountingExeption):
+    """
+    An Account type with a balance is in none of the sections of a report.
+
+    Args:
+        account_types (list): The names of the Account types.
+        reports (tuple): The configuration sections of the reports, one of which should show
+            them.
+    """
+
+    def __init__(self, account_types, reports) -> None:
+        sections = " or ".join(f"reports.{report}.sections" for report in reports)
+        self.message = (
+            f"{', '.join(account_types)} Accounts have a balance the report would leave out. "
+            f"Add the type to the account_types of a section under {sections} in the "
+            "configuration."
+        )
+        super().__init__()
