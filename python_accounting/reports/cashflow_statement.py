@@ -39,7 +39,7 @@ class CashflowStatement(FinancialStatement):
     `statement_category`.
     """
 
-    _is_for_a_period = True
+    is_for_a_period = True
 
     config = "cashflow_statement"
     """config (str): The configuration section for the report."""
@@ -304,9 +304,11 @@ class CashflowStatement(FinancialStatement):
         return data
 
     def _print_non_cash(self) -> str:
-        content = "\nInvesting and Financing without Cash"
-        for item in self.non_cash:
-            label = f"\n{self.indent}{item['debit']} / {item['credit']}"
-            # The two types together can be wider than the report.
-            content += f"{label} {item['amount']:>{max(self.width - len(label), 1)}}"
-        return content
+        return self._print_heading(
+            "Investing and Financing without Cash"
+        ) + self._print_lines(
+            {
+                f"{item['debit']} / {item['credit']}": item["amount"]
+                for item in self.non_cash
+            }
+        )

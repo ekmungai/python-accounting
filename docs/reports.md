@@ -24,3 +24,5 @@ The goal of any Accounting system is to summarize the Transactions that have occ
 ```
 ```{include} trial_balance.md
 ```
+```{include} comparative_statement.md
+```

@@ -89,7 +89,7 @@ class FinancialStatement:
     end_date: datetime
     """(datetime): The latest transaction date for Transaction amounts to be included in the report."""
 
-    _is_for_a_period = False
+    is_for_a_period = False
     """(bool): Whether the report is on a period, rather than as at its end date."""
 
     # printing
@@ -109,6 +109,8 @@ class FinancialStatement:
         self.currencies = set()
         """(set): The codes of the currencies of the Accounts the report adds up."""
         self.title = configuration.reports[self.config]["title"]
+        self.layout = []
+        """(list): What the report prints below its title, in order: for each line, whether it is a heading, line, total or grandtotal, its label and its amount."""
 
         # Financial Statement Sections
         self.sections = StrEnum(
@@ -244,7 +246,7 @@ class FinancialStatement:
                 if result.name in self.result_amounts
             },
         }
-        if self._is_for_a_period:
+        if self.is_for_a_period:
             data["start_date"] = self.start_date.date().isoformat()
         return data
 
@@ -321,19 +323,37 @@ class FinancialStatement:
     def _print_section(self, section, factor=1, lines=None) -> str:
         if lines is None:
             lines = self.balances[section.name]
-        return f"\n{section.value}{self._print_lines(lines, factor)}"
+        return self._print_heading(section.value) + self._print_lines(lines, factor)
+
+    def _print_heading(self, heading) -> str:
+        self.layout.append(("heading", heading, None))
+        return f"\n{heading}"
 
     def _print_lines(self, lines, factor=1) -> str:
         content = ""
         for line, balance in lines.items():
+            self.layout.append(("line", line, balance * factor))
             label = f"\n{self.indent}{line}"
-            content += f"{label}{balance * factor:>{self.width - len(label) + 1}}"
+            # A label can be wider than the report.
+            width = max(self.width - len(label), 1)
+            content += f"{label} {balance * factor:>{width}}"
         return content
 
     def _print_result(self, result, grandtotal=False, factor=1) -> str:
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{f"{self.result_amounts[result.name] * factor:>{self.width - len(result)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return self._print_sum(
+            str(result), self.result_amounts[result.name] * factor, grandtotal
+        )
 
-    # pylint: disable=trailing-whitespace
     def _print_total(self, section, factor=1, grandtotal=False) -> str:
-        label = f"Total {section.value}"
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{label}{f"{self.totals[section.name] * factor:>{self.width - len(label)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return self._print_sum(
+            f"Total {section.value}", self.totals[section.name] * factor, grandtotal
+        )
+
+    def _print_sum(self, label, amount, grandtotal) -> str:
+        self.layout.append(("grandtotal" if grandtotal else "total", label, amount))
+        underline = f"{self.grandtotal:>{self.width}}" if grandtotal else ""
+        return (
+            f"{self.subtotal:>{self.width}}\n"
+            f"{label}{amount:>{self.width - len(label)}}\n"
+            f"{underline}"
+        )

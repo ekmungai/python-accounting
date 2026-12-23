@@ -564,6 +564,16 @@ Transactions keep who recorded and who posted them, deleted records who deleted 
 
 From 2027, IFRS requires operating profit and profit before financing and income taxes as subtotals. Set `statement_category` on the Accounts for interest, income tax and the like, and use `StatementOfProfitOrLoss`, `StatementOfComprehensiveIncome` and `CashflowStatement(session, ifrs_18=True)`. The `IncomeStatement` stays as it is, for the IFRS for SMEs and US GAAP. See [the docs](https://github.com/ekmungai/python-accounting/blob/main/docs/ifrs_18.md).
 
+### Comparatives
+
+`ComparativeStatement` shows a report next to that of the preceding period, or of several, as IFRS requires:
+
+```python
+from python_accounting.reports import BalanceSheet, ComparativeStatement
+
+print(ComparativeStatement(session, BalanceSheet))
+```
+
 ### Reports as data
 
 Every report prints as text, and gives the same amounts as plain data for an API or a screen of your own:
