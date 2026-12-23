@@ -96,13 +96,18 @@ reconciles opening cash plus net cash flow to closing cash
 cash flow equals the ending cash balance, and the ending balance
 agrees with the cashbook balance.
 
-Left to the preparer: two disclosures may sit in the notes rather
-than on the face of the statement, and the library does not produce
-them. Interest paid and income taxes paid are disclosed under
-ASC 230-10-50-2 and ASC 230-10-50-2A. Non-cash investing and
-financing activities are excluded from the statement and disclosed
-under ASC 230-10-50-3 and IAS 7.43. Both are the preparer's
-responsibility from the underlying records.
+Not met: non-cash investing and financing activities should be left out
+of the statement and disclosed separately (IAS 7.43; ASC 230-10-50-3).
+The library does not leave them out. Each section is calculated from
+movements in account balances, so an asset bought with a loan appears as
+an investing outflow and a financing inflow. Net cash flow is not
+affected. The preparer must remove these amounts from both sections and
+disclose them.
+
+Left to the preparer: interest paid and income taxes paid are disclosed
+under ASC 230-10-50-2 and ASC 230-10-50-2A. They may sit in the notes
+rather than on the face of the statement, and the library does not
+produce them.
 
 ## No offsetting
 
