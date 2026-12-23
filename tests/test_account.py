@@ -1411,7 +1411,7 @@ def test_receivable_account_schedule(session, entity, currency):
         assigned_id=transaction.id,
         assigned_type=transaction.__class__.__name__,
         entity_id=entity.id,
-        amount=85.6,
+        amount=Decimal("85.6"),
     )
     session.add(assignment2)
     session.flush()

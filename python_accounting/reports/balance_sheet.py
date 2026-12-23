@@ -12,6 +12,7 @@ Represents the financial position of an Entity.
 
 from datetime import datetime
 from enum import StrEnum
+from python_accounting.config import config as configuration
 from python_accounting.utils.dates import get_dates
 from python_accounting.reports.financial_statement import (
     FinancialStatement,
@@ -60,6 +61,38 @@ class BalanceSheet(FinancialStatement):
 
         self._get_sections(None, self.end_date)
 
+        # Current and non-current subtotals (IAS 1; under US GAAP the
+        # classified balance sheet is common practice, ASC 210). The
+        # classification of account types is configuration, so a
+        # deployment can move a type between the groups. Liability
+        # subtotals keep the section's sign and print with factor -1,
+        # as the section total does.
+        classification = configuration.reports[self.config]["classification"]
+        for result, section, group in (
+            (self.results.CURRENT_ASSETS, self.sections.ASSETS, "current_assets"),
+            (
+                self.results.NON_CURRENT_ASSETS,
+                self.sections.ASSETS,
+                "non_current_assets",
+            ),
+            (
+                self.results.CURRENT_LIABILITIES,
+                self.sections.LIABILITIES,
+                "current_liabilities",
+            ),
+            (
+                self.results.NON_CURRENT_LIABILITIES,
+                self.sections.LIABILITIES,
+                "non_current_liabilities",
+            ),
+        ):
+            self.result_amounts[result.name] = sum(
+                self.balances[section.name].get(
+                    Account.AccountType[account_type].value, 0
+                )
+                for account_type in classification[group]
+            )
+
         # Net Assets
         self.result_amounts[self.results.NET_ASSETS.name] = (
             self.totals[self.sections.ASSETS.name]
@@ -87,8 +120,12 @@ class BalanceSheet(FinancialStatement):
         self.printout = (
             self._print_title(),
             self._print_section(self.sections.ASSETS),
+            self._print_result(self.results.CURRENT_ASSETS),
+            self._print_result(self.results.NON_CURRENT_ASSETS),
             self._print_total(self.sections.ASSETS),
             self._print_section(self.sections.LIABILITIES, -1),
+            self._print_result(self.results.CURRENT_LIABILITIES, factor=-1),
+            self._print_result(self.results.NON_CURRENT_LIABILITIES, factor=-1),
             self._print_total(self.sections.LIABILITIES, -1),
             self._print_result(self.results.NET_ASSETS, True),
             self._print_section(self.sections.EQUITY, -1),

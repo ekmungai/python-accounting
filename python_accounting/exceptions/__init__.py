@@ -632,3 +632,24 @@ class ExchangeDifferenceDateError(AccountingExeption):
             f"because {reason}. Date the Assignment in an open Reporting Period."
         )
         super().__init__()
+
+
+class FloatAmountError(AccountingExeption):
+    """
+    A float was passed where a Decimal amount, quantity, or rate was
+    expected. A financial library must not guess what a binary float
+    meant: Decimal(float) would carry the exact binary expansion into
+    the money value, so floats are rejected at the validation boundary
+    instead of being coerced silently. Use int, str, or Decimal.
+
+    Args:
+        classname (DeclarativeBase): The model in question.
+        attribute: The model attribute that must not be a float.
+    """
+
+    def __init__(self, classname, attribute="amount") -> None:
+        self.message = (
+            f"{classname} {attribute} cannot be a float. "
+            "Use int, str, or Decimal instead."
+        )
+        super().__init__()

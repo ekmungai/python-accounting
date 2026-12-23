@@ -35,6 +35,7 @@ from python_accounting.exceptions import (
     MissingLineItemError,
     PostedTransactionError,
     InvalidTransactionTypeError,
+    FloatAmountError,
     InvalidExchangeRateError,
     TransactionCurrencyError,
 )
@@ -184,7 +185,7 @@ class Transaction(IsolatingMixin, Recyclable):
             - amount (str): The total tax applied to the Transaction.
         """
         if not any(line_item.tax_id for line_item in self.line_items):
-            return {"total": 0, "taxes": {}}
+            return {"total": Decimal(0), "taxes": {}}
         (total, amounts), lines = self._line_tax_amounts()
         taxes = {}
         for line_item, amount in zip(lines, amounts):
@@ -196,11 +197,18 @@ class Transaction(IsolatingMixin, Recyclable):
             ):
                 taxes[line_item.tax.code]["amount"] += amount
             else:
+                # L4: the rate string is formatted from a Decimal in both
+                # cases, pinned to two decimal places. An int rate of 10
+                # used to render as "10%" while the same rate loaded from
+                # the database as Decimal rendered as "10.00%". The
+                # rounding is the existing round() rendering, unchanged:
+                # only the Decimal conversion is new, so a half-way rate
+                # such as 0.025 still renders exactly as before.
                 taxes.update(
                     {
                         line_item.tax.code: {
                             "name": line_item.tax.name,
-                            "rate": f"{round(line_item.tax.rate, 2)}%",
+                            "rate": f"{round(Decimal(line_item.tax.rate), 2)}%",
                             "amount": amount,
                         }
                     }
@@ -220,7 +228,10 @@ class Transaction(IsolatingMixin, Recyclable):
         )
 
         if not self.line_items:
-            return 0
+            # No line items: Decimal(0), matching the Decimal annotation
+            # (L3). The old int 0 forced callers doing Decimal-only
+            # operations on the result to special-case it.
+            return Decimal(0)
         (_, amounts), lines = self._line_tax_amounts()
         tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
         return money_quantize(
@@ -491,6 +502,11 @@ class Transaction(IsolatingMixin, Recyclable):
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Entity,
         )
+
+        # L2: a float rate is rejected, as a float Tax rate is, rather
+        # than carrying its binary expansion into converted amounts.
+        if isinstance(self.exchange_rate, float):
+            raise FloatAmountError(self.__class__.__name__, "exchange_rate")
 
         entity = session.get(Entity, self.entity_id)
         if entity.currency_id is None or self.currency_id == entity.currency_id:

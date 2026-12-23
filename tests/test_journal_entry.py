@@ -13,6 +13,7 @@ from python_accounting.exceptions import (
     UnbalancedTransactionError,
     MissingMainAccountAmountError,
     InvalidTaxChargeError,
+    MissingLineItemError,
 )
 
 
@@ -282,3 +283,84 @@ def test_journal_entry_validation(session, entity, currency):
     with pytest.raises(InvalidTaxChargeError) as e:
         transaction.line_items.add(line_item4)
     assert str(e.value) == "Compound JournalEntry Transactions cannot be charged Tax."
+
+
+def test_compound_journal_entry_without_line_items_saves_but_cannot_post(
+    session, entity, currency
+):
+    """A compound journal is saved before its line items exist, as
+    docs/compound_transaction.md shows, so the balance check waits for
+    line items. Posting it with none is refused: an unposted entry
+    never reaches the ledger."""
+    account = Account(
+        name="test account one",
+        account_type=Account.AccountType.INVENTORY,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add(account)
+    session.flush()
+
+    transaction = JournalEntry(
+        narration="Test transaction one",
+        transaction_date=datetime.now(),
+        account_id=account.id,
+        entity_id=entity.id,
+        main_account_amount=100,
+        compound=True,
+    )
+    session.add(transaction)
+    session.flush()
+
+    with pytest.raises(MissingLineItemError):
+        transaction.post(session)
+    assert not transaction.ledgers
+
+
+def test_balanced_compound_journal_entry_still_validates(
+    session, entity, currency
+):
+    """A balanced compound journal validates and posts. The
+    main account contributes 100 to the credit side and the one line
+    item contributes 100 to the debit side, so the balance check
+    passes and posting writes two ledgers."""
+    account1 = Account(
+        name="test account one",
+        account_type=Account.AccountType.INVENTORY,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    account2 = Account(
+        name="test account two",
+        account_type=Account.AccountType.CONTRA_ASSET,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([account1, account2])
+    session.flush()
+
+    transaction = JournalEntry(
+        narration="Test transaction one",
+        transaction_date=datetime.now(),
+        account_id=account1.id,
+        entity_id=entity.id,
+        main_account_amount=100,
+        compound=True,
+    )
+    line_item = LineItem(
+        narration="Test line item one",
+        account_id=account2.id,
+        amount=100,
+        credited=False,
+        entity_id=entity.id,
+    )
+    session.add(line_item)
+    session.flush()
+
+    transaction.line_items.add(line_item)
+    session.add(transaction)
+    session.commit()
+
+    transaction.post(session)
+    session.commit()
+    assert len(transaction.ledgers) == 2

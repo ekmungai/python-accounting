@@ -29,18 +29,18 @@ print(statement)
 Operating Revenues
     Operating Revenue                200.0000 
 
-Operating Expenses
-    Operating Expense                100.0000 
+Cost of Sales
+    Cost of Sales                    100.0000 
                               _______________
 Gross Profit                         100.0000
 
 
-Non Operating Revenues
+Other Income
                               _______________
-Total Revenue                        100.0000
+Gross Profit plus Other Income       100.0000
 
 
-Non Operating Expenses
+Operating Expenses
                               _______________
 Total Expenses                              0
 

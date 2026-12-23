@@ -7,8 +7,14 @@
 
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
+import pytest
+from python_accounting.exceptions import (
+    MissingReportingPeriodError,
+    MixedCurrencyError,
+)
 from python_accounting.models import (
     Account,
+    Currency,
     Tax,
     LineItem,
     Category,
@@ -251,7 +257,7 @@ def test_trial_balance(session, entity, currency):
     credit_note.post(session)
 
     # -----------------------
-    # Non Operating Revenues
+    # Other Income
     # -----------------------
 
     line_item4 = LineItem(
@@ -274,7 +280,7 @@ def test_trial_balance(session, entity, currency):
     other_income.post(session)
 
     # -------------------
-    # Operating Expenses
+    # Cost of Sales
     # -------------------
 
     # supplier bill
@@ -304,7 +310,7 @@ def test_trial_balance(session, entity, currency):
     supplier_bill.post(session)
 
     # -------------------
-    # Non Operating Expenses
+    # Operating Expenses
     # -------------------
 
     cash_purchase = CashPurchase(
@@ -462,8 +468,8 @@ def test_trial_balance(session, entity, currency):
 
     # # balances
     assert statement.balances["INCOME_STATEMENT"]["Operating Revenue"] == -420
-    assert statement.balances["INCOME_STATEMENT"]["Non Operating Revenue"] == -50
-    assert statement.balances["INCOME_STATEMENT"]["Operating Expense"] == 100
+    assert statement.balances["INCOME_STATEMENT"]["Other Income"] == -50
+    assert statement.balances["INCOME_STATEMENT"]["Cost of Sales"] == 100
     assert statement.balances["INCOME_STATEMENT"]["Direct Expense"] == 65
     assert statement.balances["INCOME_STATEMENT"]["Overhead Expense"] == 40
 
@@ -482,3 +488,86 @@ def test_trial_balance(session, entity, currency):
     assert statement.result_amounts["CREDIT"] == 871.5
 
     print(statement)
+
+
+@pytest.mark.usefixtures("entity", "currency")
+def test_trial_balance_error_case(session):
+    """M19: a trial balance for a date with no reporting period raises
+    instead of rendering. The entity has a reporting period only for
+    the current year, so June 1999 has none."""
+    with pytest.raises(MissingReportingPeriodError):
+        TrialBalance(session, end_date=datetime(1999, 6, 30))
+
+
+def test_trial_balance_empty_period(session, entity, currency):
+    """M19: a period with accounts but no postings renders zeros, not
+    an error. Debits equal credits at zero, so the empty trial
+    balance still balances."""
+    bank = Account(
+        name="test account one",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    revenue = Account(
+        name="test account two",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add_all([bank, revenue])
+    session.commit()
+
+    statement = TrialBalance(session)
+
+    assert statement.totals["INCOME_STATEMENT"] == 0
+    assert statement.totals["BALANCE_SHEET"] == 0
+    assert statement.result_amounts["DEBIT"] == 0
+    assert statement.result_amounts["CREDIT"] == 0
+    assert statement.result_amounts["DEBIT"] == statement.result_amounts["CREDIT"]
+    assert bank.opening_balance(session) == 0
+
+
+def test_trial_balance_multi_currency_refusal(
+    session, entity, currency, post_document
+):
+    """M19: with no reporting currency, a multi-currency entity is
+    refused, not summed. A 100 USD sale and a 100 EUR sale must raise
+    MixedCurrencyError naming both currencies (M10). With a reporting
+    currency the reports add converted amounts instead (#66)."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    usd_bank = Account(
+        name="USD Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_bank = Account(
+        name="EUR Bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    usd_revenue = Account(
+        name="USD Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([usd_bank, eur_bank, usd_revenue, eur_revenue])
+    session.flush()
+    post_document(CashSale, usd_bank, usd_revenue, datetime.now(), "100")
+    post_document(CashSale, eur_bank, eur_revenue, datetime.now(), "100")
+
+    with pytest.raises(MixedCurrencyError) as excinfo:
+        TrialBalance(session)
+    assert "USD" in str(excinfo.value)
+    assert "EUR" in str(excinfo.value)

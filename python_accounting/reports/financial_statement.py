@@ -6,7 +6,11 @@
 # the MIT License: https://www.opensource.org/licenses/mit-license.php
 
 """
-Represents an abstraction of a financial statement according to IFRS/GAAP.
+Represents an abstraction of a financial statement. The library
+produces the primary financial statements in a presentation consistent
+with US GAAP (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7);
+docs/presentation_mapping.md maps each statement to the standard
+paragraphs and lists the gaps and the parts left to the preparer.
 
 """
 from datetime import datetime
@@ -42,7 +46,7 @@ def refuse_mixed_currencies(currencies) -> None:
 # pylint: disable=too-many-instance-attributes
 class FinancialStatement:
     # pylint: disable=line-too-long
-    """This class is an abstract representation of a Financial Statement as defined by IFRS and GAAP."""
+    """This class is an abstract representation of a Financial Statement, in a presentation consistent with US GAAP (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7); see docs/presentation_mapping.md."""
 
     config: str
     """(str): The configuration section for the report."""
@@ -143,8 +147,8 @@ class FinancialStatement:
             content += f"{label}{balance * factor:>{self.width - len(label) + 1}}"
         return content
 
-    def _print_result(self, result, grandtotal=False) -> str:
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{f"{self.result_amounts[result.name]:>{self.width - len(result)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+    def _print_result(self, result, grandtotal=False, factor=1) -> str:
+        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{f"{self.result_amounts[result.name] * factor:>{self.width - len(result)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
 
     # pylint: disable=trailing-whitespace
     def _print_total(self, section, factor=1, grandtotal=False) -> str:
