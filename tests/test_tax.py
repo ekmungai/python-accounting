@@ -8,7 +8,7 @@
 from datetime import datetime
 import pytest
 from sqlalchemy import select
-from python_accounting.models import Tax, Entity, Account, LineItem
+from python_accounting.models import Tax, Entity, Account, Currency, LineItem
 from python_accounting.transactions import ClientInvoice
 from python_accounting.exceptions import (
     InvalidTaxAccountError,
@@ -166,25 +166,41 @@ def test_tax_isolation(session, entity, currency):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Tax(
-                name="Output Vat",
-                code="OTPT",
-                account_id=account.id,
-                rate=10,
-                entity_id=entity.id,
-            ),
-            Tax(
-                name="Input Vat",
-                code="INPT",
-                account_id=account.id,
-                rate=5,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Tax(
+            name="Output Vat",
+            code="OTPT",
+            account_id=account.id,
+            rate=10,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    currency2 = Currency(name="Euros", code="EUR", entity_id=entity2.id)
+    session.add(currency2)
+    session.flush()
+    account2 = Account(
+        name="test account two",
+        account_type=Account.AccountType.CONTROL,
+        currency_id=currency2.id,
+        entity_id=entity2.id,
+    )
+    session.add(account2)
+    session.flush()
+    session.add(
+        Tax(
+            name="Input Vat",
+            code="INPT",
+            account_id=account2.id,
+            rate=5,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     taxes = session.scalars(select(Tax)).all()
 

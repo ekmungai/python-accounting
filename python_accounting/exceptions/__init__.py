@@ -708,3 +708,33 @@ class FloatAmountError(AccountingExeption):
             "Use int, str, or Decimal instead."
         )
         super().__init__()
+
+
+class CrossEntityWriteError(AccountingExeption):
+    """
+    A session bound to one Entity tried to write another Entity's record.
+
+    Entity isolation confined queries, but adding, editing, deleting,
+    restoring, destroying or erasing a record of a different Entity
+    than the session's was accepted. Such writes are refused; switch
+    the session to that Entity first, or set ignore_isolation on the
+    session for deliberate cross-Entity administration.
+
+    Args:
+        session_entity_id (int): The id of the session's Entity.
+        record_entity_id (int): The id of the Entity the record belongs to.
+    """
+
+    def __init__(self, session_entity_id, record_entity_id) -> None:
+        bound = (
+            f"bound to Entity {session_entity_id}"
+            if session_entity_id is not None
+            else "not bound to an Entity"
+        )
+        self.message = (
+            f"Session is {bound} and cannot write a record of Entity "
+            f"{record_entity_id}. Switch the session Entity first, or "
+            "set ignore_isolation for deliberate cross-Entity "
+            "administration."
+        )
+        super().__init__()

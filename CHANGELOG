@@ -177,6 +177,14 @@
   not have, was checked. Posting a zero rated Line Item writes no tax
   Ledgers, and its other Ledgers carry the Tax's id, so zero rated
   sales can still be told apart from untaxed ones.
+- Entity isolation now covers writes. A session bound to one Entity
+  refuses to add, edit, delete, restore, destroy or erase another
+  Entity's records, raising `CrossEntityWriteError`; queries were
+  already confined. Switch the session to the other Entity first, or
+  set `ignore_isolation` on the session for deliberate cross-Entity
+  administration. Creating a new Entity while bound to another is
+  still allowed, and its records can be added once the session is
+  switched to it.
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
