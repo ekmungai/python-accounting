@@ -133,6 +133,10 @@
 
 ### Added
 
+- `python_accounting.utils.schema_upgrade` brings the tables of
+  version 2.0.0 or later up to the installed version. `find` lists
+  what is missing with the SQL that adds it, and `upgrade` runs it and
+  fills the new columns, so no SQL has to be copied from the README.
 - `to_dict` and `to_json` on every report and the aging schedule give
   its amounts as plain data, with the Accounts behind each line.
   Amounts are strings, so no digit is lost to a float.
@@ -374,9 +378,9 @@
   links when the chain is `entity`, so fill them once with
   `backfill_previous_hash_id(session)` and commit. It changes no
   hash.
-- Reversals need a new column on `transaction`, and `create_all`
-  creates the new `period_status_change` table. The README's
-  Configuration section has the SQL.
+- Run `schema_upgrade.upgrade(session)` to add the new tables and
+  columns; the README's Upgrading a database section explains it. It
+  also covers the SQL listed above.
 
 ## 2.1.0 - 2026-10-30
 

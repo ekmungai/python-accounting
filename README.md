@@ -721,25 +721,7 @@ The tables have plain names such as `user` and `transaction`, which your applica
 config.database["schema"] = "accounting"
 ```
 
-Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
-
-```sql
--- PostgreSQL
-ALTER TABLE assignment ALTER COLUMN amount TYPE DECIMAL(19, 4);
-ALTER TABLE balance ALTER COLUMN amount TYPE DECIMAL(19, 4);
-ALTER TABLE ledger ALTER COLUMN amount TYPE DECIMAL(19, 4);
-ALTER TABLE line_item ALTER COLUMN quantity TYPE DECIMAL(19, 4);
-ALTER TABLE line_item ALTER COLUMN amount TYPE DECIMAL(19, 4);
-ALTER TABLE transaction ALTER COLUMN main_account_amount TYPE DECIMAL(19, 4);
-
--- MySQL and MariaDB (MODIFY restates the whole column, so keep NOT NULL)
-ALTER TABLE assignment MODIFY amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE balance MODIFY amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE ledger MODIFY amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE line_item MODIFY quantity DECIMAL(19, 4) NOT NULL;
-ALTER TABLE line_item MODIFY amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE transaction MODIFY main_account_amount DECIMAL(19, 4) NOT NULL;
-```
+Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. Tables created with fewer digits are widened by the upgrade below.
 
 ```python
 from python_accounting.config import config
@@ -749,72 +731,32 @@ config.database["amount_precision"] = 28
 from python_accounting.models import Base  # import the models after setting it
 ```
 
-Exchange rates (#66) and exchange differences add columns to existing tables. `create_all` creates the new `exchange_rate` table but does not alter tables that already exist, so add the columns yourself. Give `local_amount` the same precision as your `amount` columns. Hashes are unchanged: a row whose rate is 1 and whose `local_amount` equals its `amount` hashes exactly as before.
+### Upgrading a database
 
-```sql
--- PostgreSQL
-ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
-ALTER TABLE ledger ADD COLUMN rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
-ALTER TABLE ledger ADD COLUMN local_amount DECIMAL(19, 4);
-UPDATE ledger SET local_amount = amount;
-ALTER TABLE ledger ALTER COLUMN local_amount SET NOT NULL;
-ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
-ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
-UPDATE balance SET local_amount = amount;
-ALTER TABLE balance ALTER COLUMN local_amount SET NOT NULL;
-ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER REFERENCES account(id);
-ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER REFERENCES transaction(id);
-ALTER TABLE account ADD COLUMN monetary BOOLEAN;
+New versions add tables and columns, and `create_all` does not alter tables that already exist. After installing a new version, list what your database lacks, with the SQL that adds it:
 
--- MySQL and MariaDB
-ALTER TABLE transaction ADD COLUMN exchange_rate DECIMAL(20, 10);
-ALTER TABLE ledger ADD COLUMN rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
-ALTER TABLE ledger ADD COLUMN local_amount DECIMAL(19, 4);
-UPDATE ledger SET local_amount = amount;
-ALTER TABLE ledger MODIFY local_amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE balance ADD COLUMN exchange_rate DECIMAL(20, 10) NOT NULL DEFAULT 1;
-ALTER TABLE balance ADD COLUMN local_amount DECIMAL(19, 4);
-UPDATE balance SET local_amount = amount;
-ALTER TABLE balance MODIFY local_amount DECIMAL(19, 4) NOT NULL;
-ALTER TABLE entity ADD COLUMN exchange_differences_account_id INTEGER,
-  ADD FOREIGN KEY (exchange_differences_account_id) REFERENCES account(id);
-ALTER TABLE assignment ADD COLUMN exchange_difference_id INTEGER,
-  ADD FOREIGN KEY (exchange_difference_id) REFERENCES transaction(id);
-ALTER TABLE account ADD COLUMN monetary BOOLEAN;
+```python
+from python_accounting.utils.schema_upgrade import find, upgrade
+
+for change in find(session):  # changes nothing
+    print(change.description, change.statements)
 ```
 
-Rows posted before exchange rates existed were never converted. After the update above, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:
+Then back the database up and add it, while nothing else uses the tables:
+
+```python
+upgrade(session)
+session.commit()
+```
+
+This works from version 2.0.0 on, only adds or widens, and changes no Ledger hash. If you use a migration tool such as Alembic, put the statements in a migration instead, and call `backfill_previous_hash_id(session)` from `python_accounting.utils.ledger_verification` after them when coming from 2.1.0 or earlier.
+
+Rows posted before exchange rates existed were never converted. After the upgrade, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:
 
 ```sql
 SELECT ledger.id, ledger.transaction_id
 FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
-```
-
-Reversals add a column to `transaction`, closing a year adds one to `balance`, rounding by currency adds one to `currency` and to `transaction`, recording Users adds them to `transaction` and `recycled`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
-
-```sql
--- PostgreSQL
-ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE REFERENCES transaction(id);
-
-ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
-ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
-ALTER TABLE transaction ADD COLUMN created_by_id INTEGER REFERENCES "user"(id);
-ALTER TABLE transaction ADD COLUMN posted_by_id INTEGER REFERENCES "user"(id);
-ALTER TABLE recycled ADD COLUMN recycled_by_id INTEGER REFERENCES "user"(id);
-
--- MySQL and MariaDB
-ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
-ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
-ALTER TABLE transaction
-  ADD COLUMN created_by_id INTEGER, ADD FOREIGN KEY (created_by_id) REFERENCES user(id),
-  ADD COLUMN posted_by_id INTEGER, ADD FOREIGN KEY (posted_by_id) REFERENCES user(id);
-ALTER TABLE recycled
-  ADD COLUMN recycled_by_id INTEGER, ADD FOREIGN KEY (recycled_by_id) REFERENCES user(id);
-ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
-  ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
 
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.
