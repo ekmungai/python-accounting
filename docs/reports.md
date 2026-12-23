@@ -16,6 +16,8 @@ The goal of any Accounting system is to summarize the Transactions that have occ
 ```
 ```{include} balance_sheet.md
 ```
+```{include} statement_of_changes_in_equity.md
+```
 ```{include} cashflow_statement.md
 ```
 ```{include} trial_balance.md

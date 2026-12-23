@@ -36,6 +36,7 @@ from python_accounting.exceptions import (
     PostedExchangeDifferenceError,
     ExchangeDifferenceDateError,
     MissingReportingPeriodError,
+    FloatAmountError,
 )
 from python_accounting.utils.rounding import money_quantize
 
@@ -366,11 +367,16 @@ class Assignment(IsolatingMixin, Base):
             MissingExchangeDifferencesAccountError: If the Assignment has an exchange difference and the Entity has no Account for it.
             ExchangeDifferenceDateError: If the Assignment has an exchange difference and its date is one a Journal Entry cannot be recorded on.
             InvalidExchangeDifferencesAccountError: If the Entity's exchange differences Account cannot take it.
+            FloatAmountError: If the Assignment amount is a float.
 
         Returns:
             None
         """
         # pylint: enable=line-too-long
+        # L2: a float amount is rejected, as a float Line Item amount is.
+        if isinstance(self.amount, float):
+            raise FloatAmountError(self.__class__.__name__, "amount")
+
         if self.amount < 0:
             raise NegativeValueError(self.__class__.__name__)
 

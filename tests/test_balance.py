@@ -296,7 +296,8 @@ def test_opening_trial_balance(session, entity, currency):
     opening_trial_balance = Balance.opening_trial_balance(session)
 
     assert opening_trial_balance["debits"] == 90
-    assert opening_trial_balance["credits"] == -90
+    # L11: the credit total is returned as a positive total (90, not -90).
+    assert opening_trial_balance["credits"] == 90
     assert opening_trial_balance["accounts"] == [account1, account2]
 
 

@@ -50,21 +50,25 @@ jobs:
         poetry run pytest -v --cov=python_accounting --cov-report=term-missing --cov-fail-under=95
 
   # Audit the locked dependency set for known vulnerabilities. The
-  # export covers every dependency group, so this is the same 55-package
-  # locked set the audit checked by hand. pip-audit has no severity
+  # export covers every dependency group. pip-audit has no severity
   # threshold flag, so this job fails on any finding; that is stricter
   # than a high/critical-only gate and matches the M14 target of
-  # 0 findings.
+  # 0 findings. The job runs on Python 3.13 because that is the
+  # oldest Python whose Sphinx (9.2) allows docutils 0.23, the
+  # release fixing CVE-2026-144963 and CVE-2026-144966; Sphinx for
+  # 3.11 and 3.12 caps docutils below 0.23, so the docs toolchain
+  # on those Pythons cannot reach the fixed docutils yet. docutils
+  # is a docs-only dependency and is not installed with the library.
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python 3.12
+    - name: Set up Python 3.13
       uses: actions/setup-python@v7
       with:
-        python-version: "3.12"
+        python-version: "3.13"
     - name: Audit locked dependencies
       run: |
         pipx install poetry==2.5.2
