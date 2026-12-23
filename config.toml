@@ -9,6 +9,7 @@ amount_precision = 19 # digits of amount and quantity columns (4 of them decimal
 salt = "hashing salt"
 algorithm = "sha256" # new hashes need sha256, sha384, sha512, sha3_256, sha3_384, sha3_512, blake2b or blake2s
 chain = "legacy" # or "entity": each Ledger record chains to the previous one of its Entity
+keyed = false # or true: every hash is an HMAC keyed with the salt, which must then be your own
 
 [dates]
 short = "%Y-%m-%d"

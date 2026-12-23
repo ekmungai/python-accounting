@@ -7,7 +7,7 @@
 
 """
 Re-hashes existing Ledger records under new hashing settings: a new hash chain (#53), a new
-algorithm (#70) or a new salt.
+algorithm (#70), a new salt, or keyed hashes (#82).
 
 Records verify only under the settings they were hashed with, so a database hashed under
 'legacy' fails verification on every Transaction once `chain` is set to 'entity', and one
@@ -26,7 +26,11 @@ when it posts, so a Ledger record is only ever linked to from its own Entity.
 """
 from sqlalchemy import select, update
 
-from python_accounting.config import check_algorithm, check_strong_algorithm
+from python_accounting.config import (
+    check_algorithm,
+    check_keyed,
+    check_strong_algorithm,
+)
 from python_accounting.exceptions import UnverifiedLedgersError
 from python_accounting.models import Ledger
 from python_accounting.models.ledger import hashing_settings
@@ -34,7 +38,7 @@ from python_accounting.models.ledger import hashing_settings
 CHAINS = ("legacy", "entity")
 """(tuple): The hash chains Ledger records can be hashed under."""
 
-SETTINGS = ("salt", "algorithm", "chain")
+SETTINGS = ("salt", "algorithm", "chain", "keyed")
 """(tuple): The hashing settings Ledger records can be re-hashed between."""
 
 
@@ -48,6 +52,8 @@ def _settings(hashing, chain) -> dict:
     if settings["chain"] not in CHAINS:
         raise ValueError(f"chain must be one of {CHAINS}, not {settings['chain']!r}")
     check_algorithm(settings["algorithm"])
+    if not isinstance(settings["keyed"], bool):
+        raise ValueError(f"keyed must be true or false, not {settings['keyed']!r}")
     return settings
 
 
@@ -66,20 +72,21 @@ def rehash_ledgers(
     replacing them; the new ones likewise with `to_chain` and `to_hashing`. Run it while
     nothing else posts, then configure the new settings before posting again, and commit.
     Set them under `[hashing]` in config.toml, or call `config.configure_hashing` with every
-    setting: it resets any salt, algorithm or chain it isn't given.
+    setting: it resets any salt, algorithm, chain or keyed it isn't given.
 
     Args:
         session (Session): The accounting session. It is flushed, not committed.
         from_chain (str): The chain the records are hashed with now.
         to_chain (str): The chain to re-hash them under.
-        from_hashing (dict): Keyword only. Any of 'salt', 'algorithm' and 'chain' the
-            records are hashed with now, where they differ from the configured ones.
-        to_hashing (dict): Keyword only. Any of 'salt', 'algorithm' and 'chain' to re-hash
-            the records under, where they differ from the configured ones.
+        from_hashing (dict): Keyword only. Any of 'salt', 'algorithm', 'chain' and 'keyed'
+            the records are hashed with now, where they differ from the configured ones.
+        to_hashing (dict): Keyword only. Any of 'salt', 'algorithm', 'chain' and 'keyed' to
+            re-hash the records under, where they differ from the configured ones.
 
     Raises:
         ValueError: If a chain is not 'legacy' or 'entity', an algorithm is not one hashlib
-            computes by name, a setting is unknown, or a chain is given twice differently.
+            computes by name, a setting is unknown, a chain is given twice differently, or
+            the new settings are keyed with the demonstration salt.
         WeakHashingAlgorithmError: If the new algorithm is not one new hashes may be written
             with, such as 'md5' or 'sha1'. The old one may be any.
         UnverifiedLedgersError: If any record fails verification under the old settings, in
@@ -91,6 +98,7 @@ def rehash_ledgers(
     old = _settings(from_hashing, from_chain)
     new = _settings(to_hashing, to_chain)
     check_strong_algorithm(new["algorithm"])
+    check_keyed(new["keyed"], new["salt"])
 
     session.flush()
     connection = session.connection()
@@ -107,7 +115,7 @@ def rehash_ledgers(
     ]
     if failing:
         raise UnverifiedLedgersError(
-            failing, old["chain"], algorithm=old["algorithm"]
+            failing, old["chain"], algorithm=old["algorithm"], keyed=old["keyed"]
         )
 
     # In id order, so each record's predecessor, in either chain, already has its new hash.
