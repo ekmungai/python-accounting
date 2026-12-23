@@ -133,6 +133,16 @@
 
 ### Added
 
+- `YearEnd` in `python_accounting.utils.year_end`, which closes a
+  Reporting Period. It carries the closing balance of each balance
+  sheet Account into the next period as an opening Balance, in its own
+  currency and in the reporting currency, with the net profit added to
+  a retained earnings Account. No closing entry is posted, so the
+  closed year's reports don't change. A year that is reopened can be
+  closed again, which replaces the Balances. Outstanding items are not
+  entered again: an Account's schedule also lists those entered as
+  Balances in the years closed before it. New column on `balance`; see
+  the README.
 - `transaction.reverse(session, date, narration)`, which corrects a
   posted Transaction with a Journal Entry that posts the opposite of
   each of its Ledgers, tax included, at the same rate. The new

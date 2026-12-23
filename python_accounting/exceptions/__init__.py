@@ -38,6 +38,21 @@ class AdjustingReportingPeriodError(AccountingExeption):
         super().__init__()
 
 
+class CarriedForwardBalanceError(AccountingExeption):
+    """
+    A Balance carried forward is the total of an Account, kept by closing the previous
+    Reporting Period, and cannot be cleared, changed or deleted.
+    """
+
+    def __init__(self) -> None:
+        self.message = (
+            "A Balance carried forward cannot be cleared, changed or deleted. Clear the "
+            "original Transaction, or reopen, correct and close the previous Reporting "
+            "Period again."
+        )
+        super().__init__()
+
+
 class ClosedReportingPeriodError(AccountingExeption):
     """
     Transactions cannot be recorded for closed reporting periods.
@@ -287,6 +302,19 @@ class RedundantTransactionError(AccountingExeption):
         self.message = (
             f"Line Item <{line_item}> Account is the same as the Transaction Account."
         )
+        super().__init__()
+
+
+class YearEndError(AccountingExeption):
+    """
+    The Reporting Period cannot be closed.
+
+    Args:
+        reason (str): Why it cannot be closed.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"The Reporting Period cannot be closed: {reason}"
         super().__init__()
 
 

@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, Enum, inspect, select
+from sqlalchemy import Boolean, String, ForeignKey, Enum, false, inspect, select
 from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import (
     Recyclable,
@@ -23,6 +23,7 @@ from python_accounting.models import (
     Transaction,
 )
 from python_accounting.exceptions import (
+    CarriedForwardBalanceError,
     ClosedReportingPeriodError,
     InvalidBalanceAccountError,
     InvalidBalanceTransactionError,
@@ -32,6 +33,10 @@ from python_accounting.exceptions import (
     FloatAmountError,
 )
 from python_accounting.mixins import IsolatingMixin, ClearingMixin
+
+CARRYING_FORWARD = "carrying_forward"
+"""(str): The session.info key set while closing a Reporting Period replaces the Balances it
+carried forward before."""
 
 
 class Balance(IsolatingMixin, ClearingMixin, Recyclable):
@@ -80,6 +85,12 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
     is saved, so saving it again never converts it twice."""
     balance_type: Mapped[StrEnum] = mapped_column(Enum(BalanceType))
     """(BalanceType): The side of the double entry to post the Balance amount."""
+    carried_forward: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    """(bool): Whether closing the previous Reporting Period created the Balance (see
+    `python_accounting.utils.year_end`). It is then an Account's total rather than an open
+    item: schedules leave it out and it cannot be cleared, changed or deleted."""
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the Currency model associated with the Balance."""
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
@@ -201,6 +212,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         if self.id is not None:
             if not self.changed_fields(
                 session,
+                "local_amount",
+                "carried_forward",
                 "amount",
                 "exchange_rate",
                 "balance_type",
@@ -211,6 +224,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                 "entity_id",
             ):
                 return
+            if self.stored_value(session, "carried_forward"):
+                raise CarriedForwardBalanceError
             periods.append(
                 session.get(
                     ReportingPeriod, self.stored_value(session, "reporting_period_id")
@@ -229,6 +244,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         Raises:
             ClosedReportingPeriodError: If the Balance's Reporting Period is closed.
+            CarriedForwardBalanceError: If the Balance was carried forward from the previous
+                Reporting Period.
 
         Returns:
             None
@@ -236,6 +253,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         period = session.get(ReportingPeriod, self.reporting_period_id)
         if period.status == ReportingPeriod.Status.CLOSED:
             raise ClosedReportingPeriodError(period)
+        if self.carried_forward and not session.info.get(CARRYING_FORWARD):
+            raise CarriedForwardBalanceError
 
     def validate(self, session) -> None:
         # pylint: disable=line-too-long
@@ -251,6 +270,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             InvalidBalanceTransactionError: If the Balance Transaction type is not one of the Balance Transaction types.
             InvalidBalanceDateError: If the Balance Transaction date is within its reporting period and the Entity does not allow mid year balances.
             FloatAmountError: If the Balance amount or exchange rate is a float.
+            CarriedForwardBalanceError: If the Balance was carried forward and is changed.
             ClosedReportingPeriodError: If the Balance is added to, changed in or moved out of a closed Reporting Period.
 
         Returns:
@@ -269,7 +289,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             raise FloatAmountError(self.__class__.__name__, "exchange_rate")
 
         # A Balance belongs to the period it was entered in, whenever it is next saved
-        if self.id is None:
+        if self.id is None and not self.carried_forward:
             reporting_period = session.entity.reporting_period
             self.reporting_period_id = reporting_period.id
         else:
@@ -279,7 +299,10 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         account = session.get(Account, self.account_id)
         self.currency_id = account.currency_id
-        self._convert(session)
+        # A Balance carried forward keeps the reporting currency amount it was given: the
+        # Account's own, which includes exchange differences no single rate gives.
+        if not self.carried_forward:
+            self._convert(session)
 
         if not self.transaction_no:
             currency = session.get(Currency, self.currency_id)

@@ -37,6 +37,7 @@ from python_accounting.exceptions import (
     ExchangeDifferenceDateError,
     MissingReportingPeriodError,
     FloatAmountError,
+    CarriedForwardBalanceError,
 )
 from python_accounting.utils.rounding import money_quantize
 
@@ -368,6 +369,7 @@ class Assignment(IsolatingMixin, Base):
             ExchangeDifferenceDateError: If the Assignment has an exchange difference and its date is one a Journal Entry cannot be recorded on.
             InvalidExchangeDifferencesAccountError: If the Entity's exchange differences Account cannot take it.
             FloatAmountError: If the Assignment amount is a float.
+            CarriedForwardBalanceError: If the Balance is an Account's total carried forward, not an open item.
 
         Returns:
             None
@@ -393,6 +395,8 @@ class Assignment(IsolatingMixin, Base):
             assigned = session.get(Balance, self.assigned_id)
             if not assigned:
                 raise ValueError("The Assigned Balance was not found")
+            if assigned.carried_forward:
+                raise CarriedForwardBalanceError
         else:
             assigned = session.get(Transaction, self.assigned_id)
             if not assigned:

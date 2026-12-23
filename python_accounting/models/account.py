@@ -375,6 +375,45 @@ class Account(IsolatingMixin, Recyclable):
             session, period_start.year, local=local
         ) + self.balance_movement(session, start_date, end_date, local=local)
 
+    def _open_item_periods(self, session, period_id) -> list:
+        """
+        The Reporting Periods whose Balances can still be outstanding in the given one.
+
+        An open item entered as a Balance stays with the Reporting Period it was entered
+        in. Where closing that period carried the Accounts' totals forward, the item itself
+        was not entered again, so it is still looked for there.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Balance,
+        )
+
+        ids = [period_id]
+        carried = set(
+            session.scalars(
+                select(Balance.reporting_period_id)
+                .where(Balance.entity_id == self.entity_id)
+                .where(Balance.carried_forward.is_(True))
+                .distinct()
+            )
+        )
+        if not carried:
+            return ids
+        periods = {
+            period.id: period
+            for period in session.scalars(
+                select(ReportingPeriod).where(
+                    ReportingPeriod.entity_id == self.entity_id
+                )
+            )
+        }
+        by_year = {period.calendar_year: id_ for id_, period in periods.items()}
+        while ids[-1] in carried:
+            previous = by_year.get(periods[ids[-1]].calendar_year - 1)
+            if previous is None:
+                break
+            ids.append(previous)
+        return ids
+
     def statement(  # pylint: disable=too-many-locals
         self,
         session,
@@ -492,7 +531,12 @@ class Account(IsolatingMixin, Recyclable):
                 balances = (
                     session.query(Balance)
                     .filter(Balance.account_id == self.id)
-                    .filter(Balance.reporting_period_id == period_id)
+                    .filter(
+                        Balance.reporting_period_id.in_(
+                            self._open_item_periods(session, period_id)
+                        )
+                    )
+                    .filter(Balance.carried_forward.is_(False))
                     .filter(Balance.transaction_date <= end_date)
                     .filter(Balance.entity_id == self.entity_id)
                     .order_by(Balance.transaction_date)

@@ -535,6 +535,8 @@ for change in period.status_changes(session):
     print(change.created_at, change, change.reason)
 ```
 
+`YearEnd` in `python_accounting.utils.year_end` closes a year: it carries the balances into the next Reporting Period and adds the profit to retained earnings. See [Closing the year](docs/year_end.md).
+
 ### Foreign currencies
 
 An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
@@ -720,13 +722,16 @@ FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
-Reversals add a column to `transaction`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
+Reversals add a column to `transaction`, closing a year adds one to `balance`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
 
 ```sql
 -- PostgreSQL
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE REFERENCES transaction(id);
 
+ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
+
 -- MySQL and MariaDB
+ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
