@@ -39,7 +39,7 @@ docutils = [
 ]
 myst-parser = "^5.2.1"
 pylint = "^4.2.0"
-tox = "^4.70.0"
+tox = "^4.71.1"
 dill = "^0.4.1"
 
 [build-system]
