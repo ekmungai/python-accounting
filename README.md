@@ -555,6 +555,7 @@ session.commit()
   - Monetary Accounts are those whose type is in `[accounts.monetary]` in config.toml (Bank, Receivable, Payable, Control and the liabilities by default). An Account's `monetary` setting overrides its type.
   - Building a `Retranslation` writes nothing, so its `lines` can be reviewed first. `post` posts each difference as a Journal Entry in the reporting currency against the exchange differences Account, at the end of the reporting date.
   - Each difference is reversed at the start of the next day, so a later settlement doesn't count it again. At the last day of a Reporting Period nothing is reversed, because the next period's opening Balances carry the closing rate.
+  - After a retranslation on the last day of a Reporting Period, assign next period's receipts and payments to the opening Balance carried forward at the closing rate, not to the previous period's Transaction. The Transaction is still at its own rate, so clearing it would count the retranslated difference a second time.
 - **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
 
 ```python

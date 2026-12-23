@@ -18,6 +18,7 @@ from decimal import Decimal
 import pytest
 
 from python_accounting.exceptions import (
+    FloatAmountError,
     InvalidExchangeRateError,
     MissingExchangeRateError,
 )
@@ -180,6 +181,16 @@ def test_closing_rate_given(session, books, eur):
 
 
 @pytest.mark.usefixtures("rates")
+def test_float_closing_rate_refused(session, books, eur):
+    """A float closing rate is refused, as a float Exchange Rate is, rather
+    than carrying 1.3000000000000000444... into the rate and the narration."""
+    _invoice(session, books)
+    with pytest.raises(FloatAmountError) as excinfo:
+        Retranslation(session, MARCH_31, {eur.id: 1.3})
+    assert "Retranslation closing rate" in str(excinfo.value)
+
+
+@pytest.mark.usefixtures("rates")
 def test_posting_twice_changes_nothing(session, books):
     """Once posted, the balances are at the closing rate, so there is
     nothing left to retranslate on that date."""
@@ -188,6 +199,20 @@ def test_posting_twice_changes_nothing(session, books):
     session.commit()
     assert not Retranslation(session, MARCH_31).lines
     assert not Retranslation(session, MARCH_31).post(session)
+
+
+@pytest.mark.usefixtures("rates")
+def test_posting_the_same_retranslation_twice_posts_once(session, books):
+    """post works the differences out again, so posting the same
+    Retranslation a second time, as a retry might, posts nothing more."""
+    _invoice(session, books)
+    retranslation = Retranslation(session, MARCH_31)
+    assert len(retranslation.post(session)) == 2
+    session.commit()
+    assert not retranslation.post(session)
+    assert not retranslation.lines
+    assert books["client"].closing_balance(session, MARCH_31, local=True) == 120
+    assert books["exchange"].closing_balance(session, MARCH_31) == -10
 
 
 def test_missing_closing_rate(session, books, eur):
