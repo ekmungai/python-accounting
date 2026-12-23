@@ -112,6 +112,25 @@
   `Decimal(float)` would carry the float's binary expansion into the
   money value. Pass an int, a str or a Decimal instead.
 
+- Records that posted Transactions rely on can no longer be changed in
+  ways that alter what was posted. Refused are: any change but the
+  narration to a posted Transaction's Line Items, or adding a Line
+  Item to it by id (`PostedTransactionError`); the account type or
+  currency of an Account that has Ledgers or opening Balances, and
+  the rate or Account of a posted Tax (`PostedRecordError`; add
+  another Tax for a new rate); and adding, changing or deleting a
+  Balance in a closed Reporting Period (`ClosedReportingPeriodError`).
+- `session.delete` and `session.destroy` refuse a Ledger with
+  `PostedTransactionError`, as one side of an entry would be left
+  without the other. `session.destroy` refuses whatever
+  `session.delete` does. `session.erase` still removes a Ledger and
+  re-links the chain.
+- Posting validates the Transaction again, so a draft can't be posted
+  into a Reporting Period closed since it was saved, nor a compound
+  Journal Entry whose Line Items stopped balancing. The Accounts and
+  Taxes of the Line Items must belong to the Transaction's Entity and
+  not be deleted (`UnavailableAccountError`).
+
 ### Added
 
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
@@ -125,6 +144,8 @@
 
 ### Fixes
 
+- A compound Journal Entry can have any number of Line Items. Posting
+  one with more than about 300 used to raise `RecursionError`.
 - A Transaction, Line Item, Assignment or Balance can be the first
   record added in a new year. A Transaction used to fail with
   `MissingReportingPeriodError`, because it was validated before the

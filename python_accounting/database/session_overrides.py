@@ -141,8 +141,13 @@ class SessionOverridesMixin:
         Returns:
             True.
 
+        Raises:
+            Whatever deleting the instance would, if it cannot be deleted.
+
         """
 
+        if hasattr(instance, "validate_delete"):
+            instance.validate_delete(self)
         instance.destroyed_at = instance.updated_at = datetime.now(timezone.utc)
         self.flush()
         return True
