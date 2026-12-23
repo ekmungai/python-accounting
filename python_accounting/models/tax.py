@@ -21,6 +21,7 @@ from python_accounting.exceptions import (
     MissingTaxAccountError,
     InvalidTaxAccountError,
     HangingTransactionsError,
+    FloatAmountError,
 )
 
 
@@ -59,11 +60,17 @@ class Tax(IsolatingMixin, Recyclable):
             NegativeValueError: If the Tax rate is less than 0.
             MissingTaxAccountError: If the Tax rate is greater than 0 and the Tax Account is not set.
             InvalidTaxAccountError: If the Tax Account type is not Control.
+            FloatAmountError: If the Tax rate is a float.
 
         Returns:
             None
         """
         # pylint: enable=line-too-long
+        # L2: a float rate is rejected at the validation boundary,
+        # naming the field, rather than being coerced silently.
+        if isinstance(self.rate, float):
+            raise FloatAmountError(self.__class__.__name__, "rate")
+
         if self.rate == 0:
             self.account_id = None
 

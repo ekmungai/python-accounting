@@ -8,9 +8,14 @@
 from datetime import datetime
 import pytest
 from dateutil.relativedelta import relativedelta
+from python_accounting.exceptions import (
+    MissingReportingPeriodError,
+    MixedCurrencyError,
+)
 from python_accounting.models import (
     Account,
     Balance,
+    Currency,
     Transaction,
     LineItem,
     Tax,
@@ -666,3 +671,87 @@ def test_aging_schedule_boundary_ages(
     for bracket, total in schedule.balances.items():
         if bracket != expected_bracket:
             assert total == 0
+
+
+@pytest.mark.usefixtures("entity", "currency")
+def test_aging_schedule_error_case(session):
+    """M19: an ageing schedule for a date with no reporting period
+    raises instead of rendering. The entity has a reporting period
+    only for the current year, so June 1999 has none."""
+    with pytest.raises(MissingReportingPeriodError):
+        AgingSchedule(
+            session,
+            Account.AccountType.RECEIVABLE,
+            end_date=datetime(1999, 6, 30),
+        )
+
+
+@pytest.mark.parametrize(
+    "account_type",
+    [Account.AccountType.RECEIVABLE, Account.AccountType.PAYABLE],
+)
+def test_aging_schedule_empty_period(session, entity, currency, account_type):
+    """M19: a period with an account but no outstanding transactions
+    renders zeros, not an error. Every bracket is zero and no account
+    is listed."""
+    account = Account(
+        name="test account",
+        account_type=account_type,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    session.add(account)
+    session.commit()
+
+    schedule = AgingSchedule(session, account_type)
+
+    assert not schedule.accounts
+    for total in schedule.balances.values():
+        assert total == 0
+    assert sum(schedule.balances.values()) == 0
+
+
+def test_aging_schedule_multi_currency_refusal(
+    session, entity, currency, post_document
+):
+    """M19: with no reporting currency, a multi-currency entity is
+    refused, not summed. A 100 USD client invoice and a 100 EUR
+    client invoice must raise MixedCurrencyError naming both
+    currencies (M10). With a reporting currency the schedule adds
+    converted amounts instead (#66)."""
+    eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(eur)
+    session.flush()
+    usd_client = Account(
+        name="USD Client",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_client = Account(
+        name="EUR Client",
+        account_type=Account.AccountType.RECEIVABLE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    usd_revenue = Account(
+        name="USD Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=currency.id,
+        entity_id=entity.id,
+    )
+    eur_revenue = Account(
+        name="EUR Sales",
+        account_type=Account.AccountType.OPERATING_REVENUE,
+        currency_id=eur.id,
+        entity_id=entity.id,
+    )
+    session.add_all([usd_client, eur_client, usd_revenue, eur_revenue])
+    session.flush()
+    post_document(ClientInvoice, usd_client, usd_revenue, datetime.now(), "100")
+    post_document(ClientInvoice, eur_client, eur_revenue, datetime.now(), "100")
+
+    with pytest.raises(MixedCurrencyError) as excinfo:
+        AgingSchedule(session, Account.AccountType.RECEIVABLE)
+    assert "USD" in str(excinfo.value)
+    assert "EUR" in str(excinfo.value)
