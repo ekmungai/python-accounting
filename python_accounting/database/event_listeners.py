@@ -12,7 +12,7 @@ that are relevant to accounting.
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import event, orm, and_, update, inspect
+from sqlalchemy import event, orm, and_, inspect, select, update
 
 from python_accounting.models import (
     Base,
@@ -20,7 +20,10 @@ from python_accounting.models import (
     Recyclable,
     Transaction,
     Account,
+    Assignment,
+    Balance,
     Ledger,
+    LineItem,
     ReportingPeriod,
 )
 from python_accounting.mixins import IsolatingMixin
@@ -40,6 +43,14 @@ def _filter_options(execute_state, option) -> bool:
 def _locks_before_every_insert(session) -> bool:
     # MySQL and MariaDB take a shared lock on the parent row when checking a foreign key.
     return session.get_bind().dialect.name in ("mysql", "mariadb")
+
+
+# Records whose validation reads the Reporting Period, and the Line Items that bring a
+# Transaction into the session with them.
+_PERIOD_RECORDS = (Transaction, LineItem, Assignment, Balance)
+
+# Session info key, set while the current Reporting Period is being moved.
+_SETTING_PERIOD = "setting_reporting_period"
 
 
 # pylint: disable=too-few-public-methods
@@ -109,6 +120,21 @@ class EventListenersMixin:
                 )
             )
 
+    def _year_has_changed(self) -> bool:
+        # Whether the session Entity's current Reporting Period is of an earlier year. Read
+        # from the database, as loading an attribute of the Entity can flush the session.
+        entity, period = Entity.__table__, ReportingPeriod.__table__
+        with self.no_autoflush:
+            current = self.execute(
+                select(entity.c.year_start, period.c.calendar_year)
+                .join_from(entity, period, entity.c.reporting_period_id == period.c.id)
+                .where(entity.c.id == inspect(self.entity).identity[0])
+                .execution_options(ignore_isolation=True, include_deleted=True)
+            ).first()
+        return current is None or current.calendar_year != ReportingPeriod.date_year(
+            datetime.today(), current
+        )
+
     def _set_session_entity(self, object_) -> None:
         # An Entity added in a transaction that was rolled back is transient again, and its
         # Reporting Period is gone, so the next record added chooses the Entity afresh.
@@ -120,14 +146,34 @@ class EventListenersMixin:
             elif object_.entity_id is None:
                 raise MissingEntityError
             else:
-                self.entity = self.get(Entity, object_.entity_id)
+                # The record added can't be flushed until the session has its Entity.
+                with self.no_autoflush:
+                    self.entity = self.get(Entity, object_.entity_id)
 
+        if self.info.get(_SETTING_PERIOD):
+            return
+
+        # The record added is already pending, so any flush here would validate it. One that
+        # needs the new Reporting Period would be checked against the previous year, so it
+        # is kept out of the session until the new period is there.
+        hold_back = isinstance(object_, _PERIOD_RECORDS) and self._year_has_changed()
         if (
-            self.entity.reporting_period is None
-            or self.entity.reporting_period.calendar_year
-            != ReportingPeriod.date_year(datetime.today(), self.entity)
+            not hold_back
+            and self.entity.reporting_period is not None
+            and self.entity.reporting_period.calendar_year
+            == ReportingPeriod.date_year(datetime.today(), self.entity)
         ):
+            return
+
+        self.info[_SETTING_PERIOD] = True
+        try:
+            if hold_back:
+                self.expunge(object_)
             self._set_reporting_period()
+            if hold_back:
+                self.add(object_)
+        finally:
+            self.info[_SETTING_PERIOD] = False
 
     def _set_object_index(self, object_) -> None:
         if (isinstance(object_, (Account, Transaction))) and object_.id is None:
