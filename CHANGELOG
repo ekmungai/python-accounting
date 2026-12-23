@@ -246,6 +246,15 @@
 
 ### Changed
 
+- The cashflow statement leaves out investing and financing that moved
+  no cash (IAS 7.43), such as equipment bought on credit or with a
+  loan, and lists it under `non_cash`. Equipment bought on credit used
+  to add to operating and take from investing cash flow. A payment
+  assigned to its Supplier Bill is investing. Profit and losses
+  without cash are added back as Non-cash Items, and exchange
+  differences on foreign currency cash are shown next to the net cash
+  flow (IAS 7.28). The net change in cash is the same as before,
+  except for those exchange differences.
 - Reports read the balances of all their Accounts in a few queries
   rather than about six for each Account.
 - The trial balance and the balance sheet raise

@@ -13,6 +13,7 @@ The Cashflow Statement links the Income Statement to the Balance Sheet by reconc
 - balances (dict): The total balances of the Accounts in the sections of the report, by Account category.
 - totals (dict): The Total balances of Accounts in the sections of the report.
 - result_amounts (dict): The amounts results of the report.
+- non_cash (list): The investing and financing that moved no cash, with the `debit` and `credit` Account types and the `amount`.
 
  
 **Example**
@@ -29,16 +30,14 @@ print(cashflow_statement)
 Operating Cash Flow
     Net Profit                       100.0000
     Receivables                      -70.0000
-    Payables                         120.0000
     Taxation                          20.0000
                               _______________
-Total Operating Cash Flow            170.0000
+Total Operating Cash Flow             50.0000
 
 
 Investment Cash Flow
-    Non Current Assets              -120.0000
                               _______________
-Total Investment Cash Flow          -120.0000
+Total Investment Cash Flow                  0
 
 
 Financing Cash Flow
@@ -55,4 +54,17 @@ Ending Cash Balance                   50.0000
                               _______________
 Cashbook Balance                      50.0000
                               ===============
+
+Investing and Financing without Cash
+    Non Current Asset / Payable      120.0000
 ```
+
+### Movements without cash
+Only movements of Bank Accounts are cash flows. Investing and financing that did not involve one is left out of the sections and listed at the end, and under `non_cash` (IAS 7.43):
+
+- **Bought or sold on credit.** Equipment on a Supplier Bill is not a cash flow. The payment is, as investing, once it is assigned to the bill. A payment that is not assigned stays in operating, under Payables, as there is nothing to tell what it paid for.
+- **Bought with a loan**, or a loan converted to equity: neither is a cash flow.
+- **Profit and losses without cash**, such as the loss on an asset written off or interest added to a loan, are added back to net profit as Non-cash Items.
+- **Moved to another type**, such as the part of a loan due within a year, moved from Non Current Liability to Current Liability. Its repayment then shows under Current Liabilities, in operating. Keep the loan in one Account if the repayment should be financing.
+
+Exchange differences on foreign currency Bank Accounts are not cash flows either. They are taken out of the operating section and shown next to the net cash flow (IAS 7.28).
