@@ -191,6 +191,8 @@ class Config:
             account_code (int): The starting point for the genaration of Account Codes for
             Accounts of the type.
             purchasables (list): Account types that can be used in purchasing Transations. 
+            monetary (list): Account types holding monetary items, which are retranslated at
+                the closing rate.
         }
     """
     transactions: dict

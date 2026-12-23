@@ -10,7 +10,7 @@ Represents a Cash Sale Transaction.
 
 """
 from typing import Any
-from python_accounting.models import Transaction
+from python_accounting.models import Account, Transaction
 from python_accounting.mixins import SellingMixin
 
 
@@ -22,14 +22,9 @@ class CashSale(SellingMixin, Transaction):  # pylint: disable=too-many-ancestors
         "polymorphic_identity": Transaction.TransactionType.CASH_SALE,
     }
 
-    def __init__(self, **kw: Any) -> None:
-        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
-            Account,
-        )
+    main_account_types = [Account.AccountType.BANK]
 
-        self.main_account_types: list = [
-            Account.AccountType.BANK,
-        ]
+    def __init__(self, **kw: Any) -> None:
         self.credited = False
         self.transaction_type = Transaction.TransactionType.CASH_SALE
         super().__init__(**kw)

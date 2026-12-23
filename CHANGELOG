@@ -2,6 +2,14 @@
 
 ### Breaking changes
 
+- `Transaction.post` refuses a Transaction that is already posted with
+  `PostedTransactionError`. Posting one twice used to write its
+  Ledgers again, which doubled its amount in every report and still
+  verified. Code that posts a Transaction again to be safe must check
+  `is_posted` first or catch the error. Posting locks the
+  Transaction's row until the session ends, so that of two sessions
+  posting it at once only one succeeds. Ledgers that were already
+  written twice are not changed.
 - The library no longer commits the caller's session. Posting a
   Transaction (`Ledger.post`), deleting, restoring or destroying a
   record, and running `reporting_period_repair.repair` all flush but
@@ -85,6 +93,14 @@
   currency balances, and Transactions in a currency other than their
   Account's can be neither assigned nor cleared. New columns on
   `entity` and `assignment`; see the README.
+- Closing-rate retranslation (#66). `Retranslation(session, date)`
+  works out, for review, the exchange difference of each foreign
+  currency monetary Account at the closing rate, and `post` posts
+  them against the exchange differences Account, reversing each on
+  the next day unless the date ends its Reporting Period. Monetary
+  Accounts are those whose type is listed under `[accounts.monetary]`
+  in config.toml, or whose new `monetary` column says so. New column
+  on `account`; see the README.
 - `Balance.opening_trial_balance()` returns `credits` as a positive
   total, as it returns `debits`. It used to be negative; callers that
   negated it themselves must stop.
@@ -129,6 +145,19 @@
 
 ### Fixes
 
+- A Transaction, Line Item, Assignment or Balance can be the first
+  record added in a new year. A Transaction used to fail with
+  `MissingReportingPeriodError`, because it was validated before the
+  new Reporting Period was saved, and a Balance was checked against
+  the previous period.
+- The first record added to a new session can be of any model. It
+  used to fail with `AttributeError` when it was flushed before the
+  session had its Entity.
+- A Tax with a rate of 0 can be saved and used. It failed with
+  `AttributeError` because its Account, which a zero rated Tax does
+  not have, was checked. Posting a zero rated Line Item writes no tax
+  Ledgers, and its other Ledgers carry the Tax's id, so zero rated
+  sales can still be told apart from untaxed ones.
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
@@ -148,6 +177,12 @@
 - `Transaction.is_secure` returns False for an unposted Transaction
   with no Ledgers. `all()` of an empty list previously reported it
   secure, although there was nothing to verify.
+
+- A Transaction saved in one session can be edited or posted from
+  another. Every type but the Journal Entry failed with
+  `AttributeError`, because its Account rules were set when it was
+  constructed and not when it was loaded. Contra Entries loaded from
+  the database now refuse taxed Line Items too.
 
 ### Changed
 
