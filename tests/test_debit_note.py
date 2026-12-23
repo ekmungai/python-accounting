@@ -144,7 +144,7 @@ def test_debit_note_validation(session, entity, currency):
         str(e.value)
         == (
             "DebitNote Transaction Line Item Account type must\n"
-            "         be one of: Operating Expense, Direct Expense, Overhead Expense,"
+            "         be one of: Cost of Sales, Direct Expense, Overhead Expense,"
             " Other Expense, Non Current Asset, Current Asset, Inventory."
         )
     )

@@ -801,7 +801,7 @@ def test_transaction_security(session, entity, currency):
     line_item1 = LineItem(
         narration="Test line item one",
         account_id=account2.id,
-        amount=75.36,
+        amount=Decimal("75.36"),
         entity_id=entity.id,
     )
 
@@ -914,7 +914,7 @@ def test_last_ledger_recompute_is_a_known_gap(session, entity, currency):
     line_item1 = LineItem(
         narration="Test line item one",
         account_id=account2.id,
-        amount=75.36,
+        amount=Decimal("75.36"),
         entity_id=entity.id,
     )
 

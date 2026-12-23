@@ -27,7 +27,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from python_accounting.exceptions import InvalidExchangeRateError
+from python_accounting.exceptions import FloatAmountError, InvalidExchangeRateError
 from python_accounting.models import Account, Entity, ExchangeRate, ReportingPeriod
 from python_accounting.utils.dates import get_dates
 from python_accounting.utils.exchange_differences import post_exchange_difference
@@ -71,6 +71,7 @@ class Retranslation:
 
     Raises:
         InvalidExchangeRateError: If the Entity has no reporting Currency.
+        FloatAmountError: If a closing rate given is a float.
         MissingExchangeRateError: If a Currency with a balance to retranslate has no rate
             in force on the reporting date and none is given.
     """
@@ -88,6 +89,10 @@ class Retranslation:
             )
         _, self.end_date, _, _ = get_dates(session, None, date)
         self.closing_rates = closing_rates or {}
+        # A float rate is refused, as on an Exchange Rate, rather than carrying its
+        # binary expansion into the closing rate and the Journal Entry narration.
+        if any(isinstance(rate, float) for rate in self.closing_rates.values()):
+            raise FloatAmountError(self.__class__.__name__, "closing rate")
         self.lines = self._lines(session)
 
     def __repr__(self) -> str:

@@ -3,9 +3,11 @@ Python Accounting
 ==================
 [![Build Status](https://github.com/ekmungai/python-accounting/workflows/Python%20package/badge.svg)](https://github.com/ekmungai/python-accounting/actions)
 
-Python Accounting is the world's most comprehensive Double Entry Bookkeeping python library. 
-Unlike other similar libraries, Python Accounting focuses on the generation of Financial Reports
-compatible with both IFRS and GAAP standards. 
+Python Accounting is a Double Entry Bookkeeping python library.
+Unlike other similar libraries, Python Accounting focuses on the generation of Financial Reports:
+it produces the primary financial statements in a presentation consistent with US GAAP (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7).
+See `docs/presentation_mapping.md` for how each statement maps to the standards, what is
+still missing, and what is left to the preparer.
 
 The library is designed to be fully customizable, supports multiple Entities (Companies), Account 
 Categorization, Transaction assignment, Opening Balances and Taxation. Each Ledger's hash covers its own
@@ -374,18 +376,18 @@ print(income_statement)
 Operating Revenues
     Operating Revenue                250.0000 (100 cash sales + 150 credit sales)
 
-Operating Expenses
-    Operating Expense                100.0000 (cash purchase)
+Cost of Sales
+    Cost of Sales                    100.0000 (cash purchase)
                               _______________
 Gross Profit                         150.0000
 
 
-Non Operating Revenues
+Other Income
                               _______________
-Total Revenue                        150.0000
+Gross Profit plus Other Income       150.0000
 
 
-Non Operating Expenses
+Operating Expenses
     Direct Expense                    30.0000
                               _______________
 Total Expenses                        30.0000
@@ -414,6 +416,12 @@ Assets
                                               client receipt - 30 journal entry)
     Receivable                       130.0000 (150 credit sale + 30 Tax - 50 client receipt)
                               _______________
+Total Current Assets                 160.0000
+
+                              _______________
+Total Non-Current Assets             100.0000
+
+                              _______________
 Total Assets                         260.0000
 
 
@@ -421,6 +429,12 @@ Liabilities
     Control                           30.0000 (Taxes: 20 cash sale + 30 credit sale - 10 cash 
                                               purchase - 10 credit purchase)
     Payable                          110.0000 (100 credit purchase + 10 Tax)
+                              _______________
+Total Current Liabilities            140.0000
+
+                              _______________
+Total Non-Current Liabilities               0
+
                               _______________
 Total Liabilities                    140.0000
 
@@ -432,6 +446,26 @@ Equity
                               _______________
 Total Equity                         120.0000
                               ===============
+```
+The Statement of Changes in Equity, which shows the movement in equity over the period with
+the period's net profit going into retained earnings.
+
+```python
+from python_accounting.reports import StatementOfChangesInEquity
+
+statement_of_changes_in_equity = StatementOfChangesInEquity(session)
+
+print(statement_of_changes_in_equity)
+
+                               Example Company                               
+                        Statement of Changes in Equity                       
+                 For the period: 01, Jan 2024 to 23, Feb 2024                
+
+                                      Opening        Movement         Closing
+    Net profit for the period                        120.0000                
+                                                              _______________
+    Total Equity                            0        120.0000        120.0000
+                                                              ===============
 ```
 And finally The Cashflow Statement.
 
@@ -521,6 +555,7 @@ session.commit()
   - Monetary Accounts are those whose type is in `[accounts.monetary]` in config.toml (Bank, Receivable, Payable, Control and the liabilities by default). An Account's `monetary` setting overrides its type.
   - Building a `Retranslation` writes nothing, so its `lines` can be reviewed first. `post` posts each difference as a Journal Entry in the reporting currency against the exchange differences Account, at the end of the reporting date.
   - Each difference is reversed at the start of the next day, so a later settlement doesn't count it again. At the last day of a Reporting Period nothing is reversed, because the next period's opening Balances carry the closing rate.
+  - After a retranslation on the last day of a Reporting Period, assign next period's receipts and payments to the opening Balance carried forward at the closing rate, not to the previous period's Transaction. The Transaction is still at its own rate, so clearing it would count the retranslated difference a second time.
 - **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
 
 ```python
