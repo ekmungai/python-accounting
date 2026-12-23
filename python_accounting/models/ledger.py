@@ -309,7 +309,9 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             )
             post.line_item_id = folio.line_item_id = line_item.id
 
-            if line_item.tax_id:
+            # A zero rated Tax has no Account and nothing to post. The Ledgers below
+            # still carry its id.
+            if line_item.tax_id and line_item.tax.rate != 0:
                 tax_post, tax_folio = deepcopy(post), deepcopy(folio)
                 # The same quantized per-line tax the Transaction.tax summary
                 # reports, so the summary and the stored ledgers agree.
