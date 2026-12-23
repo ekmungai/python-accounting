@@ -22,7 +22,7 @@ hypothesis = "^6.0"
 pytest-cov = "^7.0.0"
 
 [tool.poetry.group.dev.dependencies]
-sphinx-autoapi = "^3.8.1"
+sphinx-autoapi = "^3.9.0"
 sphinx-rtd-theme = "^3.1.0"
 # Sphinx 9.2 is the first release that allows docutils 0.23, which
 # fixes CVE-2026-144963 and CVE-2026-144966, and it needs Python

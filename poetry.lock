@@ -1169,14 +1169,14 @@ test = ["defusedxml (>=0.7.1)"]
 
 [[package]]
 name = "sphinx-autoapi"
-version = "3.8.1"
+version = "3.9.0"
 description = "Sphinx API documentation generator"
 optional = false
 python-versions = ">=3.10"
 groups = ["dev"]
 files = [
-    {file = "sphinx_autoapi-3.8.1-py3-none-any.whl", hash = "sha256:9a3bd3ee1ba82d537f1620a3922292d43ee8b9ff9c69bc198965ac4bcd5a6775"},
-    {file = "sphinx_autoapi-3.8.1.tar.gz", hash = "sha256:04643fc50485039294ace8b660d0d1b821a1686824a975725a5106e8cf1fb30b"},
+    {file = "sphinx_autoapi-3.9.0-py3-none-any.whl", hash = "sha256:8ecba31815322b00e9fb01973c210ba651522d25f92705a4384fd6c429c5a28f"},
+    {file = "sphinx_autoapi-3.9.0.tar.gz", hash = "sha256:0b2a47beac401c5fe437fbcd41c650c6cdc072234e576f56ef04456805bddabf"},
 ]
 
 [package.dependencies]
@@ -1539,4 +1539,4 @@ python-discovery = ">=1.9.2"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "a7da936cfdc4e2bf0a0555fcf6ebaa6eb0effa2a9a0062527d1a94066e3a678f"
+content-hash = "302b99c20af9a6180396f2acb24b5c0ec894ca00bfda272a8f0b0570aaa943bc"
