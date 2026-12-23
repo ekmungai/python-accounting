@@ -62,6 +62,8 @@ class Tax(IsolatingMixin, Recyclable):
             InvalidTaxAccountError: If the Tax Account type is not Control.
             FloatAmountError: If the Tax rate is a float.
 
+        A zero rated Tax has no amounts to post, so its Account is cleared and need not be set.
+
         Returns:
             None
         """
@@ -81,7 +83,8 @@ class Tax(IsolatingMixin, Recyclable):
             raise MissingTaxAccountError
 
         if (
-            session.get(Account, self.account_id).account_type
+            self.account_id is not None
+            and session.get(Account, self.account_id).account_type
             != Account.AccountType.CONTROL
         ):
             raise InvalidTaxAccountError
