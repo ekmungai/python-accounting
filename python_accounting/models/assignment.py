@@ -253,12 +253,8 @@ class Assignment(IsolatingMixin, Base):
         Returns:
             None
         """
-        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
-            Entity,
-            LineItem,
-        )
-        from python_accounting.transactions import (  # pylint: disable=import-outside-toplevel
-            JournalEntry,
+        from python_accounting.utils.exchange_differences import (  # pylint: disable=import-outside-toplevel
+            post_exchange_difference,
         )
 
         if self.exchange_difference_id is not None:
@@ -267,33 +263,17 @@ class Assignment(IsolatingMixin, Base):
         difference = self._difference(session, transaction, self.assigned(session))
         if difference == 0:
             return
-        entity = session.get(Entity, self.entity_id)
-        account = Assignment.exchange_differences_account(session, entity)
-        narration = (
-            f"Exchange difference on {transaction.transaction_no} clearing "
-            f"{self.assigned_no}"
-        )
-        journal = JournalEntry(
-            narration=narration,
-            transaction_date=self.assignment_date,
+        journal = post_exchange_difference(
+            session,
             account_id=transaction.account_id,
-            currency_id=entity.currency_id,
-            credited=difference > 0,
-            entity_id=self.entity_id,
+            # Clear what the pair leaves on the Account.
+            adjustment=-difference,
+            date=self.assignment_date,
+            narration=(
+                f"Exchange difference on {transaction.transaction_no} clearing "
+                f"{self.assigned_no}"
+            ),
         )
-        session.add(journal)
-        session.flush()
-        line_item = LineItem(
-            narration=narration,
-            account_id=account.id,
-            amount=abs(difference),
-            entity_id=self.entity_id,
-        )
-        session.add(line_item)
-        session.flush()
-        journal.line_items.add(line_item)
-        session.flush()
-        journal.post(session)
         self.exchange_difference_id = journal.id
         session.flush()
 

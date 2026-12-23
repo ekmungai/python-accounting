@@ -66,6 +66,12 @@ class Account(IsolatingMixin, Recyclable):
     """(AccountType): The type of the Account."""
     currency_id: Mapped[int] = mapped_column(ForeignKey("currency.id"))
     """(int): The id of the Currency model associated with the Account."""
+    monetary: Mapped[bool] = mapped_column(nullable=True)
+    """
+    (`bool`, optional): Whether the Account holds monetary items, which are retranslated
+    at the closing rate when it is in a foreign Currency (IAS 21.23). None, the default,
+    takes it from the Account type: see `[accounts.monetary]` in config.toml.
+    """
     category_id: Mapped[int] = mapped_column(ForeignKey("category.id"), nullable=True)
     """(`int`, optional): The id of the Category model to which the Account belongs."""
 
@@ -122,6 +128,15 @@ class Account(IsolatingMixin, Recyclable):
             Ledger.transaction_date >= start_date,
             Ledger.transaction_date <= end_date,
             local=local,
+        )
+
+    @property
+    def is_monetary(self) -> bool:
+        """Whether the Account holds monetary items: its own setting, else its type's."""
+        if self.monetary is not None:
+            return self.monetary
+        return self.account_type.name in config.accounts.get("monetary", {}).get(
+            "types", []
         )
 
     def sums_local(self, local: bool = False) -> bool:

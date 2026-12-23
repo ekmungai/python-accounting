@@ -78,6 +78,11 @@ OTHER_EXPENSE.account_code = 16000 # 16000 - 16999
 [accounts.purchasables]
 types = ["OPERATING_EXPENSE", "DIRECT_EXPENSE", "OVERHEAD_EXPENSE", "OTHER_EXPENSE", "NON_CURRENT_ASSET", "CURRENT_ASSET", "INVENTORY"]
 
+# Account types holding monetary items, retranslated at the closing rate (IAS 21.23).
+# Account.monetary overrides this for a single Account.
+[accounts.monetary]
+types = ["BANK", "RECEIVABLE", "PAYABLE", "CONTROL", "CURRENT_LIABILITY", "NON_CURRENT_LIABILITY"]
+
 [transactions.types]
 # Client Transactions
 CASH_SALE.label = "Cash Sale"
