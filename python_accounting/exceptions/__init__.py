@@ -430,21 +430,47 @@ class MixedAssignmentError(AccountingExeption):
 
 class UnverifiedLedgersError(AccountingExeption):
     """
-    Some Ledger records fail verification under the hash chain they are said to be hashed
-    with, so re-hashing them would approve whatever changed them.
+    Some Ledger records fail verification under the hashing settings they are said to be
+    hashed with, so re-hashing them would approve whatever changed them.
 
     Args:
         ledger_ids (list): The ids of the Ledger records that fail verification.
         chain (str): The chain they were checked under.
+        algorithm (str): The algorithm they were checked under, if named.
     """
 
-    def __init__(self, ledger_ids: list, chain: str, shown: int = 20) -> None:
+    def __init__(
+        self, ledger_ids: list, chain: str, shown: int = 20, algorithm: str = None
+    ) -> None:
         self.ledger_ids = ledger_ids
         listed = ", ".join(str(ledger_id) for ledger_id in ledger_ids[:shown])
         more = f" and {len(ledger_ids) - shown} more" if len(ledger_ids) > shown else ""
+        under = f"the '{chain}' chain" + (f" with '{algorithm}'" if algorithm else "")
         self.message = (
-            f"{len(ledger_ids)} Ledger records fail verification under the '{chain}' chain"
+            f"{len(ledger_ids)} Ledger records fail verification under {under}"
             f" (ids {listed}{more}). Nothing was re-hashed."
+        )
+        super().__init__()
+
+
+class WeakHashingAlgorithmError(AccountingExeption):
+    """
+    New Ledger hashes cannot be written with a weak hashing algorithm, such as 'md5' or
+    'sha1' (#70). Records hashed with one can still be verified, and re-hashed to a strong
+    one with `rehash_ledgers`.
+
+    Args:
+        algorithm (str): The algorithm refused.
+        allowed (tuple): The algorithms new hashes may be written with.
+    """
+
+    def __init__(self, algorithm: str, allowed: tuple) -> None:
+        self.algorithm = algorithm
+        self.message = (
+            f"New Ledger hashes cannot be written with '{algorithm}'. Use one of "
+            f"{', '.join(allowed)}, re-hashing existing records with rehash_ledgers(session, "
+            f"from_hashing={{'algorithm': '{algorithm}'}}, to_hashing={{'algorithm': "
+            f"'sha256'}}) first."
         )
         super().__init__()
 

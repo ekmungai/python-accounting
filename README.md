@@ -610,6 +610,25 @@ session.commit()
 
 Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
 
+New hashes are written only with a strong algorithm: `sha256` (the default), `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s` (#70). Any other algorithm hashlib names, such as `md5` or `sha1`, can still be configured so that existing records verify, but posting, erasing a Ledger record or re-hashing to it raises `WeakHashingAlgorithmError` before anything is written. An algorithm hashlib doesn't know fails when it is configured. To leave a weak algorithm, re-hash the records with `rehash_ledgers`, which takes the old and new settings as `from_hashing` and `to_hashing`. Each holds any of `salt`, `algorithm` and `chain`, and the configured ones fill in the rest. The same call changes the salt:
+
+```python
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+# The records are hashed with md5, which is still configured.
+rehashed = rehash_ledgers(
+    session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"}
+)
+# Change only the algorithm: configure_hashing resets any salt or chain it isn't given.
+config.configure_hashing(
+    salt=config.hashing["salt"], algorithm="sha256", chain=config.hashing["chain"]
+)
+session.commit()
+```
+
+Then set `algorithm = "sha256"` under `[hashing]` in config.toml.
+
 Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
 
 ```sql
