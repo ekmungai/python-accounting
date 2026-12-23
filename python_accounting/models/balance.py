@@ -30,6 +30,7 @@ from python_accounting.exceptions import (
     NegativeValueError,
     InvalidBalanceDateError,
     InvalidExchangeRateError,
+    MixedCurrencyError,
 )
 from python_accounting.mixins import IsolatingMixin, ClearingMixin
 
@@ -146,6 +147,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         """
         balances = {"debits": 0, "credits": 0, "accounts": []}
+        currencies = set()
         year = session.entity.reporting_period.calendar_year if not year else year
 
         # L5: explicit entity filter; see Account.section_balances.
@@ -154,6 +156,11 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         ).all():
             balance = account.opening_balance(session, year, local=True)
             if balance != 0:
+                # As the statements do: amounts in different
+                # currencies are not added together. With a reporting
+                # currency every balance is in it; without one, each
+                # Account's balance is in its own currency.
+                currencies.add(account.balance_currency_code(local=True))
                 balances["accounts"].append(account)
                 if balance > 0:
                     balances["debits"] += balance
@@ -162,6 +169,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                     # opening balance itself is negative for a credit
                     # balance, so it is subtracted, not added.
                     balances["credits"] -= balance
+        if len(currencies) > 1:
+            raise MixedCurrencyError(currencies)
         return balances
 
     def _currency_changed(self, session) -> bool:

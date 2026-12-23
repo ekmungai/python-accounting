@@ -37,6 +37,8 @@ from python_accounting.exceptions import (
     ExchangeDifferenceDateError,
     MissingReportingPeriodError,
     CarriedForwardBalanceError,
+    InvalidAssignmentAmountError,
+    InvalidAssignmentDateError,
 )
 from python_accounting.utils.rounding import money_quantize
 
@@ -332,6 +334,36 @@ class Assignment(IsolatingMixin, Base):
             if not any(row is self for row in pending):
                 pending.append(self)
 
+    def _validate_assignment_date(self, session, assigned) -> None:
+        # An Assignment cannot clear a document before that document
+        # exists, and cannot be dated into a closed period, where
+        # the clearing would rewrite that period's outstanding
+        # balances. It may be dated before the assigning payment:
+        # the allocation date is independent of the payment's ledger
+        # date, as the schedule tests record. The exchange
+        # difference, when there is one, has its own stricter date
+        # check, which runs first. The comparison is by calendar
+        # day, so a receipt dated at midnight still clears an
+        # invoice dated later that same day.
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            ReportingPeriod,
+        )
+
+        if self.assignment_date.date() < assigned.transaction_date.date():
+            raise InvalidAssignmentDateError(
+                "it is before the assigned Transaction's date."
+            )
+        try:
+            period = ReportingPeriod.get_period(session, self.assignment_date)
+        except MissingReportingPeriodError as error:
+            raise InvalidAssignmentDateError(
+                "there is no Reporting Period for it."
+            ) from error
+        if period.status == ReportingPeriod.Status.CLOSED:
+            raise InvalidAssignmentDateError(
+                f"the Reporting Period for {period.calendar_year} is closed."
+            )
+
     def validate_delete(self, _) -> None:
         """
         Validates if the Assignment can be deleted.
@@ -382,6 +414,9 @@ class Assignment(IsolatingMixin, Base):
         if self.amount < 0:
             raise NegativeValueError(self.__class__.__name__)
 
+        if self.amount == 0:
+            raise InvalidAssignmentAmountError
+
         transaction = session.get(Transaction, self.transaction_id)
         if not transaction:
             raise ValueError("The Assignment Transaction was not found")
@@ -408,6 +443,7 @@ class Assignment(IsolatingMixin, Base):
         self.assigned_no = assigned.transaction_no
         if not transaction.is_posted or not assigned.is_posted:
             raise UnpostedAssignmentError
+
 
         pending = {
             row.id: row
@@ -506,3 +542,4 @@ class Assignment(IsolatingMixin, Base):
             )
 
         self._validate_exchange_difference(session, transaction, assigned)
+        self._validate_assignment_date(session, assigned)

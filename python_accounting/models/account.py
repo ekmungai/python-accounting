@@ -106,10 +106,14 @@ class Account(IsolatingMixin, Recyclable):
     """(`Category`, optional): The Category to which the Account belongs."""
 
     def _get_account_code(self, session) -> int:
+        # Deleted and destroyed Accounts count too: their codes were
+        # used, and reissuing one would make two Accounts share a
+        # code in the Entity's history.
         current_count = (
             session.query(Account)
             .filter(Account.entity_id == self.entity_id)
             .filter(Account.account_type == self.account_type)
+            .execution_options(include_deleted=True, ignore_isolation=True)
             .count()
         )
 
