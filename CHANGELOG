@@ -133,6 +133,23 @@
 
 ### Added
 
+- `transaction.reverse(session, date, narration)`, which corrects a
+  posted Transaction with a Journal Entry that posts the opposite of
+  each of its Ledgers, tax included, at the same rate. The new
+  `reverses_id` column links the two, once per Transaction. An
+  invoice, bill, receipt or payment is cleared against its reversal.
+  `ReversalError` says why a Transaction can't be reversed. See
+  Upgrading for the column.
+- Every change of a Reporting Period's status is kept in the new
+  `period_status_change` table, so reopening a closed period leaves a
+  record. `period.change_status(session, status, reason)` records a
+  reason with it and `period.status_changes(session)` lists them.
+- `verify_transactions(session)` in
+  `python_accounting.utils.ledger_verification`, which finds posted
+  Transactions whose Ledgers don't balance or don't match the
+  document, and `ledger_checkpoint` with `verify_checkpoint`, which
+  find Ledgers removed from the end of the chain. `verify_ledger` also
+  reports Ledgers marked deleted, with the reason `"deleted"`.
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
 - `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 19, so 15 integer digits, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
 - `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53). It also records each record's predecessor in `previous_hash_id`, under either chain the previous Ledger of the same Entity, as posting stores it, and NULL for an Entity's first.
@@ -304,6 +321,9 @@
   links when the chain is `entity`, so fill them once with
   `backfill_previous_hash_id(session)` and commit. It changes no
   hash.
+- Reversals need a new column on `transaction`, and `create_all`
+  creates the new `period_status_change` table. The README's
+  Configuration section has the SQL.
 
 ## 2.1.0 - 2026-10-30
 

@@ -20,7 +20,9 @@ its chain's last, so set your own salt rather than the demonstration value in `c
 `verify_ledger(session)` from `python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
 every read or commit. It returns one mismatch per bad Ledger, naming the Ledger id, the Entity, and the
 expected versus stored hash, and flags NULL hashes and broken predecessor links; an empty list means the
-chain verifies. `Transaction.is_secure` is the per-transaction check, and an unposted Transaction with no
+chain verifies. `verify_transactions(session)` checks that each posted Transaction's Ledgers balance and match
+the document. Neither can tell that the latest postings are gone altogether, so keep a
+`ledger_checkpoint(session)` outside the database and compare it with `verify_checkpoint`. `Transaction.is_secure` is the per-transaction check, and an unposted Transaction with no
 Ledgers reports False. Apart from the standard
 set of Financial Reports, the Library also provides convenient Receivable (Client) and Payable (Supplier) 
 such as Account Statements and Schedules, as well as an Aging Schedule for all outstanding balances grouped 
@@ -511,6 +513,28 @@ Cashbook Balance                      30.0000
                               ===============
 ```
 
+### Corrections and closed periods
+
+A posted Transaction cannot be edited or deleted, nor can the Line Items, Tax rate or Account type behind it. Correct it by reversing it and posting the right one:
+
+```python
+reversal = invoice.reverse(session, datetime.now(), "Wrong client")
+session.commit()
+```
+
+The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
+
+Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
+
+```python
+period.change_status(session, ReportingPeriod.Status.CLOSED, "Year end 2026")
+period.change_status(session, ReportingPeriod.Status.ADJUSTING, "Audit adjustments")
+session.commit()
+
+for change in period.status_changes(session):
+    print(change.created_at, change, change.reason)
+```
+
 ### Foreign currencies
 
 An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
@@ -694,6 +718,17 @@ Rows posted before exchange rates existed were never converted. After the update
 SELECT ledger.id, ledger.transaction_id
 FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
+```
+
+Reversals add a column to `transaction`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
+
+```sql
+-- PostgreSQL
+ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE REFERENCES transaction(id);
+
+-- MySQL and MariaDB
+ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
+  ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
 
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.

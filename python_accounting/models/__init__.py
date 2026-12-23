@@ -15,6 +15,7 @@ from .currency import Currency
 from .user import User
 from .recycled import Recycled
 from .reporting_period import ReportingPeriod
+from .period_status_change import PeriodStatusChange
 from .entity import Entity
 from .exchange_rate import ExchangeRate
 from .account import Account

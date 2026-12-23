@@ -290,6 +290,19 @@ class RedundantTransactionError(AccountingExeption):
         super().__init__()
 
 
+class PermanentRecordError(AccountingExeption):
+    """
+    A record kept for the audit trail cannot be changed or deleted.
+
+    Args:
+        model (str): The name of the model.
+    """
+
+    def __init__(self, model) -> None:
+        self.message = f"A {model} is permanent and cannot be changed or deleted."
+        super().__init__()
+
+
 class PostedRecordError(AccountingExeption):
     """
     A record used by posted Transactions or opening Balances cannot be changed in a way
@@ -305,6 +318,19 @@ class PostedRecordError(AccountingExeption):
             f"The {', '.join(fields)} of the {model} cannot be changed because posted "
             "Transactions or opening Balances use it."
         )
+        super().__init__()
+
+
+class ReversalError(AccountingExeption):
+    """
+    The Transaction cannot be reversed.
+
+    Args:
+        reason (str): Why it cannot be reversed.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"The Transaction cannot be reversed: {reason}"
         super().__init__()
 
 
