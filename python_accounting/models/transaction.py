@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     inspect,
     select,
+    update,
 )
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config
@@ -308,6 +309,31 @@ class Transaction(IsolatingMixin, Recyclable):
             for ledger in ledgers
         )
 
+    def _check_not_posted(self, session) -> None:
+        # Reads the database rather than is_posted, whose Ledgers may have been loaded
+        # before the Transaction was posted. The Transaction's row is locked first, so that
+        # of two sessions posting it at once the second waits, then finds the Ledgers of the
+        # first. As with the Entity lock (see EventListenersMixin._lock_entities), the lock
+        # is a no-op UPDATE, so that under PostgreSQL's REPEATABLE READ the second fails
+        # instead of checking an older snapshot, and the check is a locking read for MySQL's.
+        from python_accounting.models import Ledger  # pylint: disable=import-outside-toplevel
+
+        table = Transaction.__table__
+        session.connection().execute(
+            update(table)
+            .where(table.c.id == self.id)
+            .values(transaction_no=table.c.transaction_no)
+        )
+        posted = session.scalars(
+            select(Ledger.id)
+            .where(Ledger.transaction_id == self.id)
+            .limit(1)
+            .with_for_update(read=True)
+            .execution_options(ignore_isolation=True)
+        ).first()
+        if posted is not None:
+            raise PostedTransactionError("A Transaction can only be posted once.")
+
     def post(self, session) -> None:
         """
         Posts the Transaction to the Ledger.
@@ -318,6 +344,7 @@ class Transaction(IsolatingMixin, Recyclable):
 
         Raises:
             MissingLineItemError: If the Transaction has no Line Items.
+            PostedTransactionError: If the Transaction is already posted.
 
         Returns:
             None
@@ -332,6 +359,7 @@ class Transaction(IsolatingMixin, Recyclable):
             raise MissingLineItemError
 
         session.flush()
+        self._check_not_posted(session)
         self._check_currencies(session)
         if self.exchange_rate is None:
             self.exchange_rate = ExchangeRate.get_rate(
