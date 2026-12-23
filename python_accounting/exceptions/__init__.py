@@ -220,6 +220,27 @@ class MissingEntityError(AccountingExeption):
         super().__init__()
 
 
+class MissingSessionEntityError(MissingEntityError, AttributeError):
+    """
+    The accounting session must have an Entity before it can query or report.
+
+    Attributes:
+        entity_id (`int`, optional): The id that was asked for, if no such Entity was found.
+    """
+
+    def __init__(self, entity_id=None) -> None:
+        super().__init__()
+        self.message = (
+            "The session has no Entity. Open it with get_session(engine, entity_id=...)"
+            " or set session.entity before running queries or reports."
+            if entity_id is None
+            else f"The session can't be opened: there is no Entity with id {entity_id}."
+        )
+
+    def __str__(self) -> str:
+        return self.message
+
+
 class MissingLineItemError(AccountingExeption):
     """A Transaction must have at least one Line Item to be posted."""
 
