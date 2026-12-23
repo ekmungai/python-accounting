@@ -142,7 +142,9 @@ def _lines(session, transaction_ids) -> dict:
     return lines
 
 
-def settled_pairs(session, start_date, end_date) -> dict:
+def settled_pairs(  # pylint: disable=too-many-locals
+    session, start_date, end_date
+) -> dict:
     """
     What the payments and receipts of the period settled, by what was bought or sold.
 
