@@ -210,6 +210,7 @@
   `MissingSessionEntityError`, which says how to set one, instead of a
   bare `AttributeError`. The new error is both a `MissingEntityError`
   and an `AttributeError`, so code that catches either still works.
+- A Foreign Currencies example in the docs (#66) follows a EUR invoice for a USD Entity through its rate, a month-end retranslation and its reversal, and settlement at another rate. A test runs the example and checks every figure it prints.
 
 ### Fixes
 
