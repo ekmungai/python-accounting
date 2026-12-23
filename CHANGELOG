@@ -133,6 +133,9 @@
 
 ### Added
 
+- `examples/fixed_assets.py`, a fixed asset register with straight-line
+  depreciation and disposals, shows how to build a module on the
+  library. It is not installed with it.
 - `ComparativeStatement` shows a report next to the same report for
   the preceding periods (IAS 1.38).
 - The statements of IFRS 18, required for years starting on or after

@@ -10,5 +10,7 @@ The following are a few examples to illustrate how to use the Library to accompl
 ```
 ```{include} year_end.md
 ```
+```{include} extending.md
+```
 ```{include} reporting_period_repair.md
 ```
