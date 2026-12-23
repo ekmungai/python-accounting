@@ -200,6 +200,7 @@
   `MissingSessionEntityError`, which says how to set one, instead of a
   bare `AttributeError`. The new error is both a `MissingEntityError`
   and an `AttributeError`, so code that catches either still works.
+- A Foreign Currencies example in the docs (#66) follows a EUR invoice for a USD Entity through its rate, a month-end retranslation and its reversal, and settlement at another rate. A test runs the example and checks every figure it prints.
 
 ### Fixes
 
@@ -311,8 +312,9 @@
   `docs/presentation_mapping.md` is new and maps each statement to
   the standard paragraphs: what is met, where
   the gaps are (no comparative column, no other comprehensive
-  income), and what is left to the preparer (notes, interest and
-  income taxes paid, non-cash investing and financing disclosures).
+  income, non-cash investing and financing activities not left out of
+  the cashflow statement), and what is left to the preparer (notes,
+  interest and income taxes paid).
 
 ### Upgrading
 
