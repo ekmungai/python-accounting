@@ -10,7 +10,7 @@ Provides functionality to Transactions that can purchase goods and services for 
 
 """
 
-from typing import Any
+from functools import cached_property
 from python_accounting.mixins.trading import TradingMixin
 
 
@@ -20,32 +20,39 @@ class BuyingMixin(TradingMixin):
     This class provides validation for Transaction that buy goods and services for an Entity.
     """
 
-    line_item_types: list
-    """
-    (`list` of `Account.AccountType`): A list of Account
-    Types that are allowed as Line Item accounts for buying Transactions.
-    """
+    # The rules are not set in __init__, which is not called for a Transaction loaded from
+    # the database. They are not class attributes because the models import this module.
+
     main_account_types: list
     """
     (`list` of `Account.AccountType`): A list of Account
     Types that are allowed as main accounts for buying Transactions.
     """
-    account_type_map: dict
-    """
-    (`dict` of `Account.AccountType`): A mapping of
-    Transactions to the Account Types that apply to their validation.
-    """
 
-    def __init__(self, **kw: Any) -> None:
+    @cached_property
+    def line_item_types(self) -> list:
+        """
+        (`list` of `Account.AccountType`): A list of Account
+        Types that are allowed as Line Item accounts for buying Transactions.
+        """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Account,
         )
 
-        self.line_item_types: list = Account.purchasables
+        return Account.purchasables
 
-        self.account_type_map: dict = {
+    @cached_property
+    def account_type_map(self) -> dict:
+        """
+        (`dict` of `Account.AccountType`): A mapping of
+        Transactions to the Account Types that apply to their validation.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Account,
+        )
+
+        return {
             "SupplierBill": Account.AccountType.PAYABLE,
             "DebitNote": Account.AccountType.PAYABLE,
             "CashPurchase": Account.AccountType.BANK,
         }
-        super().__init__(**kw)

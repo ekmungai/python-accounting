@@ -19,6 +19,7 @@ from python_accounting.models import (
     Tax,
     Ledger,
     Balance,
+    Currency,
 )
 from python_accounting.exceptions import (
     InvalidTransactionDateError,
@@ -196,25 +197,41 @@ def test_transaction_isolation(session, entity, currency):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Transaction(
-                narration="Test transaction one",
-                transaction_date=datetime.now(),
-                account_id=account.id,
-                transaction_type=Transaction.TransactionType.JOURNAL_ENTRY,
-                entity_id=entity.id,
-            ),
-            Transaction(
-                narration="Test transaction two",
-                transaction_date=datetime.now(),
-                account_id=account.id,
-                transaction_type=Transaction.TransactionType.CLIENT_INVOICE,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Transaction(
+            narration="Test transaction one",
+            transaction_date=datetime.now(),
+            account_id=account.id,
+            transaction_type=Transaction.TransactionType.JOURNAL_ENTRY,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    currency2 = Currency(name="Euros", code="EUR", entity_id=entity2.id)
+    session.add(currency2)
+    session.flush()
+    account2 = Account(
+        name="test account two",
+        account_type=Account.AccountType.CONTROL,
+        currency_id=currency2.id,
+        entity_id=entity2.id,
+    )
+    session.add(account2)
+    session.flush()
+    session.add(
+        Transaction(
+            narration="Test transaction two",
+            transaction_date=datetime.now(),
+            account_id=account2.id,
+            transaction_type=Transaction.TransactionType.CLIENT_INVOICE,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     transactions = session.scalars(select(Transaction)).all()
 
