@@ -666,7 +666,7 @@ currency.decimal_places = iso_decimal_places(currency.code)  # 2 for KES and EUR
 session.commit()
 ```
 
-Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
+Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places: a Transaction's amount is converted once and shared over its lines, so a document settled in full at its own rate leaves nothing in either currency. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
 
 ## Configuration
 
