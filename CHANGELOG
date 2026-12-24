@@ -1,4 +1,4 @@
-## Unreleased
+## 3.2.0 - 2026-12-24
 
 ### Added
 
@@ -25,15 +25,15 @@
   User can be one loaded by another session, and must belong to the
   session's Entity (`SessionUserEntityError`) unless the session has
   `ignore_isolation` set. A User set on a Transaction by hand is
-  replaced. New columns on `transaction`, `recycled` and, if it
-  was created by 3.1, `period_status_change`; see the README.
+  replaced. New columns on `transaction`, `recycled` and
+  `period_status_change`.
 - `Currency.decimal_places`, the decimal places that amounts in the
   currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
   and converted amounts posted from then on are rounded to it, half
   up. `iso_decimal_places(code)` in `python_accounting.utils.rounding`
   gives the ISO 4217 value. It is not set by default, and amounts are
   then rounded to 4 places as before. New columns on `currency` and
-  `transaction`; see the README.
+  `transaction`.
 
 ### Changed
 
@@ -49,9 +49,9 @@
 
 ### Upgrading
 
-- Run `schema_upgrade.upgrade(session)` to add the new tables and
-  columns; the README's Upgrading a database section explains it. It
-  also covers the SQL listed above.
+- Back the database up and run `schema_upgrade.upgrade(session)` to add
+  the new columns, and those of earlier versions it lacks. The README's
+  Upgrading a database section explains it.
 
 ## 3.1.0 - 2026-12-24
 
