@@ -390,6 +390,39 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             Ledger._post_simple(session, transaction)
         session.flush()
 
+    @staticmethod
+    def post_reversal(session, transaction: Transaction, reversal: Transaction) -> None:
+        """
+        Posts the opposite of each of a Transaction's Ledgers. Flushes but does not commit.
+
+        Args:
+            session (Session): The accounting session to which the Transaction belongs.
+            transaction (Transaction): The posted Transaction being reversed.
+            reversal (Transaction): The Journal Entry reversing it.
+        """
+        sides = Balance.BalanceType
+        for ledger in sorted(transaction.ledgers, key=lambda row: row.id):
+            session.add(
+                Ledger(
+                    transaction_id=reversal.id,
+                    transaction_date=reversal.transaction_date,
+                    entity_id=ledger.entity_id,
+                    entry_type=(
+                        sides.CREDIT
+                        if ledger.entry_type == sides.DEBIT
+                        else sides.DEBIT
+                    ),
+                    post_account_id=ledger.post_account_id,
+                    folio_account_id=ledger.folio_account_id,
+                    currency_id=ledger.currency_id,
+                    tax_id=ledger.tax_id,
+                    amount=ledger.amount,
+                    rate=ledger.rate,
+                    local_amount=ledger.local_amount,
+                )
+            )
+        session.flush()
+
     def get_predecessor(self, connection, locking=False):
         """The previous Ledger in this Entity's hash chain.
 

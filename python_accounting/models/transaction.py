@@ -102,6 +102,11 @@ class Transaction(IsolatingMixin, Recyclable):
     Transaction is posted. It is copied, so later changes to the Exchange Rates do not
     change a posted Transaction.
     """
+    reverses_id: Mapped[int] = mapped_column(
+        ForeignKey("transaction.id"), nullable=True, unique=True
+    )
+    """(`int`, optional): The id of the posted Transaction that this Journal Entry reverses.
+    Set by `reverse`, and unique, so a Transaction is reversed at most once."""
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
     """(int): The id of the Account model to which Transaction amounts are to be posted."""
 
@@ -384,6 +389,36 @@ class Transaction(IsolatingMixin, Recyclable):
             )
             session.flush()
         Ledger.post(session, self)
+
+    def reverse(self, session, date: datetime, narration: str = None) -> "Transaction":
+        """
+        Corrects the posted Transaction by posting a Journal Entry that undoes it.
+
+        Every Ledger is posted again on the opposite side, with the same Accounts, Tax,
+        amount and exchange rate, so each Account is left as if the Transaction had not been
+        made. An invoice, bill, receipt or payment is also cleared against the reversal, so
+        that neither stays outstanding. Post the corrected Transaction afterwards. Flushes
+        but does not commit.
+
+        Args:
+            session (Session): The accounting session to which the Transaction belongs.
+            date (datetime): The date of the reversal, in a Reporting Period that takes
+                Journal Entries and not before the Transaction.
+            narration (`str`, optional): The narration of the reversal. Defaults to one
+                naming the Transaction.
+
+        Raises:
+            ReversalError: If the Transaction is not posted, is already reversed, is part of
+                an Assignment, or is dated after the reversal.
+
+        Returns:
+            JournalEntry: The posted reversal.
+        """
+        from python_accounting.utils.reversal import (  # pylint: disable=import-outside-toplevel
+            reverse_transaction,
+        )
+
+        return reverse_transaction(session, self, date, narration)
 
     def contribution(self, session, account: Account, local: bool = False) -> Decimal:
         """

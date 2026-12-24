@@ -53,8 +53,10 @@ class ReportingPeriod(IsolatingMixin, Recyclable):
     """(int): The calendar year associated with the ReportingPeriod."""
     period_count: Mapped[int] = mapped_column()
     """(int): The number of periods since the system has been in use by the Entity."""
-    status: Mapped[Status] = mapped_column(default=Status.OPEN)
+    status: Mapped[Status] = mapped_column(default=Status.OPEN, active_history=True)
     """(ReportingPeriod.Status): The status of the Reporting Period."""
+
+    _status_reason = None  # read by the session when it records a change of status
 
     def __repr__(self) -> str:
         return f"{self.calendar_year} <Period {self.period_count}>"
@@ -151,6 +153,47 @@ class ReportingPeriod(IsolatingMixin, Recyclable):
                 .count()
             ) > 0 and self.status == ReportingPeriod.Status.OPEN:
                 raise MultipleOpenPeriodsError
+
+    def change_status(self, session, status: Status, reason: str = None) -> None:
+        """
+        Changes the status of the Reporting Period, with a reason for the record. Setting
+        `status` directly is recorded too, without one. Flushes but does not commit.
+
+        Args:
+            session (Session): The accounting session to which the ReportingPeriod belongs.
+            status (ReportingPeriod.Status): The new status.
+            reason (`str`, optional): Why it is changed, e.g. "Audit adjustments".
+
+        Returns:
+            None
+        """
+        self.status = status
+        self._status_reason = reason
+        try:
+            session.flush()
+        finally:
+            self._status_reason = None
+
+    def status_changes(self, session) -> list:
+        """
+        The changes of the Reporting Period's status, oldest first.
+
+        Args:
+            session (Session): The accounting session to which the ReportingPeriod belongs.
+
+        Returns:
+            list: The PeriodStatusChange records.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            PeriodStatusChange,
+        )
+
+        return session.scalars(
+            select(PeriodStatusChange)
+            .where(PeriodStatusChange.reporting_period_id == self.id)
+            .where(PeriodStatusChange.entity_id == self.entity_id)
+            .order_by(PeriodStatusChange.id)
+        ).all()
 
     def interval(self, date: datetime = None) -> dict:
         """

@@ -12,7 +12,7 @@ that are relevant to accounting.
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import event, orm, and_, false, inspect, select, update
+from sqlalchemy import event, orm, and_, false, inspect, select, insert, update
 
 from python_accounting.models import (
     Base,
@@ -24,6 +24,7 @@ from python_accounting.models import (
     Balance,
     Ledger,
     LineItem,
+    PeriodStatusChange,
     ReportingPeriod,
 )
 from python_accounting.mixins import IsolatingMixin
@@ -311,6 +312,25 @@ class EventListenersMixin:
                 )
             )
 
+    def _record_status_changes(self, _) -> None:
+        # Recorded once the flush has saved the new status, in the same database
+        # transaction, so there is a record exactly when the status changed.
+        for period in self.dirty:
+            if not isinstance(period, ReportingPeriod):
+                continue
+            history = inspect(period).attrs.status.history
+            if history.deleted:
+                self.connection().execute(
+                    insert(PeriodStatusChange.__table__).values(
+                        reporting_period_id=period.id,
+                        entity_id=period.entity_id,
+                        from_status=history.deleted[0],
+                        to_status=period.status,
+                        # pylint: disable-next=protected-access
+                        reason=period._status_reason,
+                    )
+                )
+
     def _check_hashing_algorithm(self, _, __) -> None:
         # New Ledger records are hashed after the flush (_set_ledger_hashes). A weak algorithm
         # is refused here, before anything is written, rather than mid-flush (#70), and so are
@@ -414,3 +434,6 @@ def register_listeners(session_class) -> None:
         session_class, "before_flush", EventListenersMixin._refresh_updated_at
     )
     event.listen(session_class, "after_flush", EventListenersMixin._set_ledger_hashes)
+    event.listen(
+        session_class, "after_flush", EventListenersMixin._record_status_changes
+    )

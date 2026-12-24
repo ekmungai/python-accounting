@@ -20,12 +20,16 @@ rows written before the link was recorded (the column is nullable,
 so existing rows keep verifying without it). It changes no hash.
 """
 
+import hashlib
+from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import selectinload
 
 from python_accounting.config import config
-from python_accounting.models import Ledger
+from python_accounting.models import Balance, Ledger, LineItem, Transaction
 
 
 @dataclass(frozen=True)
@@ -44,7 +48,36 @@ class LedgerMismatch:
     Ledger has no hash."""
     reason: str
     """(str): Why the Ledger failed: ``"NULL hash"``, ``"predecessor
-    link broken"``, or ``"hash mismatch"``."""
+    link broken"``, ``"hash mismatch"``, or ``"deleted"``: its hash
+    verifies, but it is marked deleted, so the reports leave it out."""
+
+
+@dataclass(frozen=True)
+class TransactionMismatch:
+    """A posted Transaction whose Ledgers do not add up."""
+
+    transaction_id: int
+    """(int): The id of the Transaction."""
+    entity_id: int
+    """(int): The Entity the Transaction belongs to."""
+    reason: str
+    """(str): ``"unbalanced"`` when its debits and credits differ, or
+    ``"differs from document"`` when the amount posted to its main
+    Account is not the Transaction's amount."""
+
+
+@dataclass(frozen=True)
+class LedgerCheckpoint:
+    """The state of an Entity's Ledgers at one time, to verify against later."""
+
+    entity_id: int
+    """(int): The Entity whose Ledgers were counted."""
+    ledger_id: int
+    """(int): The id of the last Ledger, 0 if there were none."""
+    count: int
+    """(int): The number of Ledgers."""
+    digest: str
+    """(str): A SHA-256 digest of the ids and hashes of the Ledgers."""
 
 
 def verify_ledger(session, entity_id=None) -> list[LedgerMismatch]:
@@ -59,7 +92,13 @@ def verify_ledger(session, entity_id=None) -> list[LedgerMismatch]:
     re-linked by hand is caught even though it still sits in its
     Entity's chain. A Ledger with a NULL hash is flagged, as is a
     break in the predecessor link. The first Ledger of an Entity
-    must have no predecessor.
+    must have no predecessor. A Ledger marked deleted or destroyed
+    is flagged too: nothing in the library deletes one.
+
+    The walk cannot see Ledgers removed from the end of the chain,
+    as nothing follows them. ``ledger_checkpoint`` and
+    ``verify_checkpoint`` find those, and ``verify_transactions``
+    checks that what is left adds up.
 
     The predecessor-link check runs only when the chain is
     ``entity``: in ``legacy`` mode the hashes are computed from the
@@ -119,6 +158,8 @@ def verify_ledger(session, entity_id=None) -> list[LedgerMismatch]:
             reason = "predecessor link broken"
         elif expected != ledger.hash:
             reason = "hash mismatch"
+        elif ledger.deleted_at is not None or ledger.destroyed_at is not None:
+            reason = "deleted"
         else:
             reason = None
         if reason is not None:
@@ -186,3 +227,143 @@ def backfill_previous_hash_id(session, entity_id=None) -> int:
         previous_by_entity[ledger.entity_id] = ledger
 
     return filled
+
+
+def _posted_totals(session, entity_id) -> tuple:
+    """What the Ledgers of each Transaction add up to, debits positive.
+
+    Returns:
+        tuple: The totals by Transaction id, in its currency and in the
+        reporting currency, which are 0 when it balances, and the amounts
+        by Transaction id and Account id.
+    """
+    query = select(
+        Ledger.transaction_id,
+        Ledger.post_account_id,
+        Ledger.entry_type,
+        func.sum(Ledger.amount),
+        func.sum(Ledger.local_amount),
+    ).group_by(Ledger.transaction_id, Ledger.post_account_id, Ledger.entry_type)
+    if entity_id is not None:
+        query = query.where(Ledger.entity_id == entity_id)
+
+    totals = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    accounts = defaultdict(Decimal)
+    for transaction_id, account_id, entry_type, *sums in session.execute(
+        query.execution_options(ignore_isolation=True)
+    ):
+        sign = 1 if entry_type == Balance.BalanceType.DEBIT else -1
+        # SQLite adds amounts as floats
+        amount, local = (sign * round(Decimal(value), 4) for value in sums)
+        totals[transaction_id][0] += amount
+        totals[transaction_id][1] += local
+        accounts[transaction_id, account_id] += amount
+    return totals, accounts
+
+
+def verify_transactions(session, entity_id=None) -> list[TransactionMismatch]:
+    """Verify that the Ledgers of each posted Transaction add up.
+
+    The debits and credits must be equal, in the Transaction's
+    currency and in the reporting currency, and the amount posted to
+    the main Account must be the amount of the Transaction. This finds
+    a Ledger that was removed or added, even where the hash chain
+    cannot tell, and a Line Item or Tax changed after posting.
+    Ledgers marked deleted are left out, as in the reports.
+
+    Args:
+        session (Session): The accounting session to verify with.
+        entity_id (int, optional): Verify only this Entity. When
+            omitted, every Entity is verified.
+
+    Returns:
+        list of TransactionMismatch: One entry per Transaction that
+        does not add up, in id order.
+    """
+    totals, main_accounts = _posted_totals(session, entity_id)
+    documents = select(Transaction).order_by(Transaction.id)
+    if entity_id is not None:
+        documents = documents.where(Transaction.entity_id == entity_id)
+
+    mismatches = []
+    for transaction in session.scalars(
+        documents.where(Transaction.ledgers.any())
+        .options(selectinload(Transaction.line_items).selectinload(LineItem.tax))
+        .execution_options(ignore_isolation=True, include_deleted=True)
+    ):
+        posted = main_accounts[transaction.id, transaction.account_id]
+        expected = (
+            transaction.main_account_amount
+            if transaction.compound
+            else transaction.amount
+        )
+        if any(totals[transaction.id]):
+            reason = "unbalanced"
+        elif posted != (-expected if transaction.credited else expected):
+            reason = "differs from document"
+        else:
+            continue
+        mismatches.append(
+            TransactionMismatch(transaction.id, transaction.entity_id, reason)
+        )
+    return mismatches
+
+
+def ledger_checkpoint(session, entity_id=None, *, up_to=None) -> LedgerCheckpoint:
+    """Record the state of an Entity's Ledgers, to verify against later.
+
+    Take one after closing a period or with each backup, and keep it
+    somewhere the database's users cannot change: the hash chain shows
+    that the Ledgers present are consistent, but only a record kept
+    elsewhere shows that the latest ones are still there, or that the
+    chain was not computed again. ``dataclasses.asdict`` turns it into
+    a dict to store as JSON.
+
+    Args:
+        session (Session): The accounting session.
+        entity_id (int, optional): The Entity whose Ledgers to count.
+            Defaults to the session's Entity.
+        up_to (int, optional): Count only the Ledgers up to this id.
+
+    Returns:
+        LedgerCheckpoint: The last Ledger, the count and the digest.
+    """
+    entity_id = session.entity.id if entity_id is None else entity_id
+    query = (
+        select(Ledger.id, Ledger.hash)
+        .where(Ledger.entity_id == entity_id)
+        .order_by(Ledger.id)
+    )
+    if up_to is not None:
+        query = query.where(Ledger.id <= up_to)
+    digest = hashlib.sha256()
+    count = last_id = 0
+    for last_id, hash_ in session.execute(
+        query.execution_options(ignore_isolation=True, include_deleted=True)
+    ):
+        digest.update(f"{last_id},{hash_};".encode())
+        count += 1
+    return LedgerCheckpoint(entity_id, last_id, count, digest.hexdigest())
+
+
+def verify_checkpoint(session, checkpoint: LedgerCheckpoint) -> bool:
+    """Whether the Ledgers counted in a checkpoint are all still there, unchanged.
+
+    Ledgers posted since do not matter. Run ``verify_ledger`` as well:
+    the checkpoint compares stored hashes, and the walk checks that the
+    hashes match the Ledgers. Erasing a Ledger or re-hashing changes
+    the hashes, so take a new checkpoint after either.
+
+    Args:
+        session (Session): The accounting session to verify with.
+        checkpoint (LedgerCheckpoint): The checkpoint taken earlier.
+
+    Returns:
+        bool: True if nothing up to the checkpoint has changed.
+    """
+    return (
+        ledger_checkpoint(
+            session, checkpoint.entity_id, up_to=checkpoint.ledger_id
+        )
+        == checkpoint
+    )

@@ -23,6 +23,26 @@
   Taxes of the Line Items must belong to the Transaction's Entity and
   not be deleted (`UnavailableAccountError`).
 
+### Added
+
+- `transaction.reverse(session, date, narration)`, which corrects a
+  posted Transaction with a Journal Entry that posts the opposite of
+  each of its Ledgers, tax included, at the same rate. The new
+  `reverses_id` column links the two, once per Transaction. An
+  invoice, bill, receipt or payment is cleared against its reversal.
+  `ReversalError` says why a Transaction can't be reversed. See
+  Upgrading for the column.
+- Every change of a Reporting Period's status is kept in the new
+  `period_status_change` table, so reopening a closed period leaves a
+  record. `period.change_status(session, status, reason)` records a
+  reason with it and `period.status_changes(session)` lists them.
+- `verify_transactions(session)` in
+  `python_accounting.utils.ledger_verification`, which finds posted
+  Transactions whose Ledgers don't balance or don't match the
+  document, and `ledger_checkpoint` with `verify_checkpoint`, which
+  find Ledgers removed from the end of the chain. `verify_ledger` also
+  reports Ledgers marked deleted, with the reason `"deleted"`.
+
 ### Fixes
 
 - A compound Journal Entry can have any number of Line Items. Posting
@@ -34,6 +54,12 @@
   None, so an opening Balance could not be added. Statements that
   select an Entity with other models stay confined to the session's
   Entity.
+
+### Upgrading
+
+- Reversals need a new column on `transaction`, and `create_all`
+  creates the new `period_status_change` table. The README's
+  Configuration section has the SQL.
 
 ## 3.0.0 - 2026-12-24
 
