@@ -50,7 +50,14 @@ class Recyclable(Base):
         Returns:
             The stored value, or None if the model is not saved yet.
         """
-        table = inspect(self).mapper.local_table
+        state = inspect(self)
+        history = state.attrs[field].history
+        if history.deleted:
+            # The value was loaded before it was changed: no need to read it again.
+            return history.deleted[0]
+        if not history.has_changes() and field in state.dict:
+            return state.dict[field]
+        table = state.mapper.local_table
         return (
             session.connection()
             .execute(select(table.c[field]).where(table.c.id == self.id))
