@@ -542,28 +542,6 @@ Cashbook Balance                      30.0000
                               ===============
 ```
 
-### Corrections and closed periods
-
-A posted Transaction cannot be edited or deleted, nor can the Line Items, Tax rate or Account type behind it. Correct it by reversing it and posting the right one:
-
-```python
-reversal = invoice.reverse(session, datetime.now(), "Wrong client")
-session.commit()
-```
-
-The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
-
-Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
-
-```python
-period.change_status(session, ReportingPeriod.Status.CLOSED, "Year end 2026")
-period.change_status(session, ReportingPeriod.Status.ADJUSTING, "Audit adjustments")
-session.commit()
-
-for change in period.status_changes(session):
-    print(change.created_at, change, change.reason)
-```
-
 ### Foreign currencies
 
 An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
@@ -637,6 +615,28 @@ for line in retranslation.lines:
     print(line.account.name, line.balance, line.closing_rate, line.local_balance, line.difference)
 retranslation.post(session)
 session.commit()
+```
+
+### Corrections and closed periods
+
+A posted Transaction cannot be edited or deleted, nor can the Line Items, Tax rate or Account type behind it. Correct it by reversing it and posting the right one:
+
+```python
+reversal = invoice.reverse(session, datetime.now(), "Wrong client")
+session.commit()
+```
+
+The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
+
+Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
+
+```python
+period.change_status(session, ReportingPeriod.Status.CLOSED, "Year end 2026")
+period.change_status(session, ReportingPeriod.Status.ADJUSTING, "Audit adjustments")
+session.commit()
+
+for change in period.status_changes(session):
+    print(change.created_at, change, change.reason)
 ```
 
 ## Configuration
