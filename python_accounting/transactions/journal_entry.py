@@ -56,7 +56,7 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
             [self.account_id, self.main_account_amount]
         )
 
-        for line_item in self.line_items:
+        for line_item in self.current_line_items():
             compound_entries["Credit" if line_item.credited else "Debit"].append(
                 [line_item.account_id, line_item.amount * line_item.quantity]
             )
@@ -91,7 +91,7 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
             if (
                 sum(d[1] for d in debit_amounts) != sum(c[1] for c in credit_amounts)
-                and len(self.line_items) > 0
+                and self.current_line_items()
             ):
                 raise UnbalancedTransactionError
 

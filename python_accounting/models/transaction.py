@@ -161,6 +161,24 @@ class Transaction(IsolatingMixin, Recyclable):
             f"Transaction ledgers cannot be {'Removed' if is_remove else 'Added'} manually."
         )
 
+    def current_line_items(self) -> list:
+        """
+        The Line Items that count towards the Transaction, leaving out deleted ones.
+
+        `line_items` still holds a deleted Line Item, as loading a relationship doesn't
+        leave out deleted records. One that was posted is kept, so that the amount
+        of a posted Transaction stays what its Ledgers say.
+
+        Returns:
+            list: The Line Items to add up and to post.
+        """
+        return [
+            line_item
+            for line_item in self.line_items
+            if (line_item.deleted_at is None and line_item.destroyed_at is None)
+            or line_item.ledgers
+        ]
+
     def _line_tax_amounts(self) -> tuple:
         """
         The quantized tax total and per-line tax amounts for this Transaction.
@@ -175,7 +193,7 @@ class Transaction(IsolatingMixin, Recyclable):
             line_tax_amounts_for_items,
         )
 
-        lines = list(self.line_items)
+        lines = self.current_line_items()
         return line_tax_amounts_for_items(lines), lines
 
     @property
@@ -185,9 +203,9 @@ class Transaction(IsolatingMixin, Recyclable):
             - taxes (dict): The taxes applied to the Transaction and their amounts.
             - amount (str): The total tax applied to the Transaction.
         """
-        if not any(line_item.tax_id for line_item in self.line_items):
-            return {"total": Decimal(0), "taxes": {}}
         (total, amounts), lines = self._line_tax_amounts()
+        if not any(line_item.tax_id for line_item in lines):
+            return {"total": Decimal(0), "taxes": {}}
         taxes = {}
         for line_item, amount in zip(lines, amounts):
             if not line_item.tax_id:
@@ -228,12 +246,12 @@ class Transaction(IsolatingMixin, Recyclable):
             money_quantize,
         )
 
-        if not self.line_items:
+        (_, amounts), lines = self._line_tax_amounts()
+        if not lines:
             # No line items: Decimal(0), matching the Decimal annotation
             # (L3). The old int 0 forced callers doing Decimal-only
             # operations on the result to special-case it.
             return Decimal(0)
-        (_, amounts), lines = self._line_tax_amounts()
         tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
         return money_quantize(
             sum(
@@ -243,7 +261,7 @@ class Transaction(IsolatingMixin, Recyclable):
                     if l.tax_id and not l.tax_inclusive
                     else 0
                 )
-                for l in iter(self.line_items)
+                for l in lines
                 if l.credited != self.credited
             )
         )
@@ -367,7 +385,7 @@ class Transaction(IsolatingMixin, Recyclable):
             Ledger,
         )
 
-        if not self.line_items:
+        if not self.current_line_items():
             raise MissingLineItemError
 
         session.flush()
@@ -481,7 +499,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 session, self.transaction_type, reporting_period
             )
 
-        for line_item in self.line_items:
+        for line_item in self.current_line_items():
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
         self._check_line_items(session)
@@ -544,8 +562,9 @@ class Transaction(IsolatingMixin, Recyclable):
             if missing := ids.difference(available):
                 raise UnavailableAccountError(model.__name__, sorted(missing))
 
-        check(Account, [line_item.account_id for line_item in self.line_items])
-        check(Tax, [line_item.tax_id for line_item in self.line_items])
+        lines = self.current_line_items()
+        check(Account, [line_item.account_id for line_item in lines])
+        check(Tax, [line_item.tax_id for line_item in lines])
 
     def _check_currencies(self, session) -> None:
         """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.
@@ -565,7 +584,7 @@ class Transaction(IsolatingMixin, Recyclable):
         if entity.currency_id is None:
             return
         allowed = {self.currency_id, entity.currency_id}
-        for line_item in self.line_items:
+        for line_item in self.current_line_items():
             accounts = [session.get(Account, line_item.account_id)]
             if line_item.tax_id:
                 accounts.append(session.get(Account, line_item.tax.account_id))
