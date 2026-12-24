@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.pool import StaticPool
 
 from python_accounting.database.session import AccountingSession, get_async_session
+from python_accounting.exceptions import PostedTransactionError
 from python_accounting.models import Account, Base, Currency, Entity, LineItem
 from python_accounting.reports import IncomeStatement
 from python_accounting.transactions import CashSale
@@ -51,6 +52,37 @@ def _record_sale(session, amount):
     sale.line_items.add(line)
     sale.post(session)
     return entity.id
+
+
+def test_a_posted_transaction_is_posted_before_and_after_the_commit(session, entity, currency):
+    """Also in a session that does not expire on commit, as the asyncio one."""
+    session.expire_on_commit = False
+    bank, sales = (
+        Account(name=kind.value, account_type=kind, currency_id=currency.id, entity_id=entity.id)
+        for kind in (Account.AccountType.BANK, Account.AccountType.OPERATING_REVENUE)
+    )
+    session.add_all([bank, sales])
+    session.flush()
+    line = LineItem(
+        narration="Sale", account_id=sales.id, amount=Decimal(100), entity_id=entity.id
+    )
+    sale = CashSale(
+        narration="Sale",
+        transaction_date=datetime.now(),
+        account_id=bank.id,
+        entity_id=entity.id,
+    )
+    session.add_all([line, sale])
+    session.flush()  # validating the draft loads its Ledgers, of which there are none yet
+    sale.line_items.add(line)
+    sale.post(session)
+
+    assert sale.is_posted
+    session.commit()
+    assert sale.is_posted
+    sale.narration = "Changed"
+    with pytest.raises(PostedTransactionError):
+        session.flush()
 
 
 def test_posting_and_reporting():
