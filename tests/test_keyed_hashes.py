@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from python_accounting.config import Config, config
 from python_accounting.exceptions import UnverifiedLedgersError
@@ -203,6 +203,20 @@ def test_erase_under_keyed(monkeypatch, session, accounts, post_document):
     assert not verify_ledger(session)
 
 
+@pytest.mark.usefixtures("own_salt")
+def test_erase_refuses_keyed_settings_set_directly(monkeypatch, session, accounts, post_document):
+    """Erasing re-hashes the records after the erased one, so it checks keyed against
+    the salt before writing, however the settings were set (#82)."""
+    documents = _post(post_document, accounts)
+    hashes = [ledger.hash for ledger in _ledgers(session)]
+    monkeypatch.setitem(config.hashing, "keyed", True)
+    monkeypatch.setitem(config.hashing, "salt", "hashing salt")
+    with pytest.raises(ValueError):
+        session.erase(session.get(Ledger, documents[0].ledgers[-1].id))
+    session.rollback()
+    assert [ledger.hash for ledger in _ledgers(session)] == hashes
+
+
 def test_keyed_refuses_the_demonstration_salt(session):
     """Keying with the public demonstration salt would protect nothing."""
     hashing = dict(config.hashing)
@@ -260,3 +274,71 @@ def test_readme_keyed_steps(monkeypatch, session, accounts, post_document):
     finally:
         config.hashing.clear()
         config.hashing.update(hashing)
+
+
+def _readme_config_file_step() -> str:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    return next(
+        block
+        for block in re.findall(r"```toml\n(.*?)```", readme, re.DOTALL)
+        if "keyed = true" in block
+    )
+
+
+def test_readme_config_file_step(tmp_path):
+    """The README's config.toml step for keyed hashes loads, and keeping the
+    salt out of the file means leaving keyed false there: keyed with the
+    demonstration salt fails the import."""
+    shipped = (Path(__file__).parent.parent / "config.toml").read_text(encoding="utf-8")
+    config_file = tmp_path / "config.toml"
+    assert 'salt = "hashing salt"' in shipped and "keyed = false" in shipped
+    config_file.write_text(shipped)
+    assert Config(config_file).hashing["keyed"] is False
+    step = dict(
+        line.split(" = ", 1) for line in _readme_config_file_step().strip().splitlines()
+    )
+    assert set(step) == {"salt", "keyed"}
+    edited = shipped.replace('salt = "hashing salt"', f"salt = {step['salt']}").replace(
+        "keyed = false", f"keyed = {step['keyed']}"
+    )
+    config_file.write_text(edited)
+    loaded = Config(config_file).hashing
+    assert loaded["keyed"] is True and loaded["salt"] != "hashing salt"
+    config_file.write_text(shipped.replace("keyed = false", "keyed = true"))
+    with pytest.raises(ValueError):
+        Config(config_file)
+
+
+@pytest.mark.parametrize("salt", ["", "   ", 12345, None])
+def test_keyed_refuses_a_blank_or_non_string_salt(session, salt, tmp_path):
+    """An empty key is as public as the demonstration salt, and only a string can key."""
+    hashing = dict(config.hashing)
+    try:
+        with pytest.raises(ValueError):
+            config.configure_hashing(salt=salt, keyed=True)
+        with pytest.raises(ValueError):
+            rehash_ledgers(session, to_hashing={"salt": salt, "keyed": True})
+    finally:
+        config.hashing.clear()
+        config.hashing.update(hashing)
+    if isinstance(salt, int):
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(f'[hashing]\nsalt = {salt}\nalgorithm = "sha256"\nkeyed = true\n')
+        with pytest.raises(ValueError):
+            Config(config_file)
+
+
+@pytest.mark.parametrize(
+    "settings", [{"keyed": True}, {"keyed": True, "salt": ""}, {"keyed": "no", "salt": SECRET}]
+)
+def test_posting_refuses_keyed_settings_set_directly(
+    monkeypatch, session, accounts, settings, post_document
+):
+    """Settings changed on config.hashing itself, not through configure_hashing, are
+    checked before the flush writes anything (#82), as a weak algorithm is (#70)."""
+    for name, value in settings.items():
+        monkeypatch.setitem(config.hashing, name, value)
+    with pytest.raises(ValueError):
+        _post(post_document, accounts)
+    session.rollback()
+    assert session.scalar(select(func.count()).select_from(Ledger)) == 0

@@ -82,10 +82,13 @@ def check_keyed(keyed, salt) -> None:
         salt (str): The salt.
 
     Raises:
-        ValueError: If `keyed` is not a bool, or it is True with the demonstration salt.
+        ValueError: If `keyed` is not a bool, or it is True with a salt that is not a
+            non-blank string, or with the demonstration salt.
     """
     if not isinstance(keyed, bool):
         raise ValueError(f"keyed must be true or false, not {keyed!r}")
+    if keyed and (not isinstance(salt, str) or not salt.strip()):
+        raise ValueError(f"Keyed hashes need a salt that is a non-blank string, not {salt!r}.")
     if keyed and salt == DEFAULT_SALT:
         raise ValueError(
             "Keyed hashes need a secret salt, not the demonstration one: set your own."

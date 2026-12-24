@@ -119,7 +119,8 @@
   with the salt, so changing a record and recomputing the hashes after
   it fails verification unless the salt is known; unkeyed, the salt
   enters only each chain's first hash. Off by default, so existing
-  hashes keep verifying. Keyed hashes refuse the demonstration salt.
+  hashes keep verifying. Keyed hashes refuse the demonstration salt
+  and a blank one, also when set on `config.hashing` directly.
   `rehash_ledgers(session, to_hashing={"salt": ..., "keyed": True})`
   keys the records of an existing database.
 

@@ -674,7 +674,12 @@ config.configure_hashing(
 session.commit()
 ```
 
-Then set `keyed = true` and the salt under `[hashing]` in config.toml, keeping the salt out of the file itself if the file is shared.
+Then make the setting last. If the salt stays out of config.toml, as when it comes from the environment, leave `keyed = false` and the demonstration salt in the file, and configure the salt with `keyed=True` in code before posting, as in the first example of this section. config.toml is read when `python_accounting` is imported, and `keyed = true` with the demonstration salt fails the import. If config.toml holds the deployment's own salt, set these two under `[hashing]`, leaving the other settings as they are:
+
+```toml
+salt = "your own salt, for example from secrets.token_hex(32)"
+keyed = true
+```
 
 Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
 

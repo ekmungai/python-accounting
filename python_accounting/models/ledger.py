@@ -18,7 +18,7 @@ from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, ForeignKey, Enum, Index, select, update, func
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.config import config, check_strong_algorithm
+from python_accounting.config import config, check_keyed, check_strong_algorithm
 from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
 
@@ -511,9 +511,13 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             WeakHashingAlgorithmError: If the configured algorithm is not
                 one new hashes may be written with, before anything is
                 written.
+            ValueError: If the hashes are keyed with a salt that protects
+                nothing, such as the demonstration one (#82), before
+                anything is written.
         """
         settings = hashing_settings()
         check_strong_algorithm(settings["algorithm"])
+        check_keyed(settings["keyed"], settings["salt"])
         entity_chain = config.hashing.get("chain", "legacy") == "entity"
         predecessor = connection.execute(
             select(Ledger.id, Ledger.hash)
