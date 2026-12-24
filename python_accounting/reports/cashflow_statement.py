@@ -205,11 +205,11 @@ class CashflowStatement(FinancialStatement):
                 for pair in ((post, folio), (folio, post))
             )
             if without_cash > 0:
-                debit, credit = (post, folio) if amount > 0 else (folio, post)
+                sides = (post, folio) if amount > 0 else (folio, post)
                 self.non_cash.append(
                     {
-                        "debit": Account.AccountType[debit].value,
-                        "credit": Account.AccountType[credit].value,
+                        "debit": Account.AccountType[sides[0]].value,
+                        "credit": Account.AccountType[sides[1]].value,
                         "amount": without_cash,
                     }
                 )
