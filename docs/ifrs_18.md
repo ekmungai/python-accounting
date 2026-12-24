@@ -100,7 +100,7 @@ Total Comprehensive Income           580.0000
 ```
 
 ### Cashflow Statement
-`CashflowStatement(session, ifrs_18=True)` follows IAS 7 as IFRS 18 amends it. It starts from operating profit, interest and dividends received are investing, interest paid is financing, and income taxes are a line of the operating section. Interest that was accrued to a Current Liability Account and paid later is shown as operating when it is paid; to have it as financing, accrue it to a Payable Account and assign the payment.
+`CashflowStatement(session, ifrs_18=True)` follows IAS 7 as IFRS 18 amends it. It starts from operating profit, interest and dividends received are investing, interest paid is financing, and income taxes are a line of the operating section. That line is the income tax expense of the period. Tax that is still owed is in the movement of the liability it was accrued to, so the two lines together are the tax paid (IAS 7.35); posted straight against the bank, the line is the tax paid. Interest that was accrued to a Current Liability Account and paid later is shown as operating when it is paid; to have it as financing, accrue it to a Payable Account and assign the payment.
 
 ### IFRS for SMEs and US GAAP
 IFRS 18 does not change them. The third edition of the IFRS for SMEs, for years starting on or after 1 January 2027, has no substantive amendments to the statements of financial position and comprehensive income. Use the `IncomeStatement`, the `StatementOfComprehensiveIncome`, and the `CashflowStatement` without `ifrs_18`.
