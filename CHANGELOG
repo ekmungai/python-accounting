@@ -194,6 +194,11 @@
   its front page no longer understates what recomputing the Ledger
   hash chain needs: unless the hashes are keyed, the salt only
   starts the chain, and keyed hashes need the salt to recompute.
+- Security: a statement that selects `Entity` together with another
+  model, such as `select(Entity, Ledger)`, returned the other model's
+  records for every Entity. It is now confined to the session's
+  Entity, as other statements are. Applications that keep several
+  customers' books as Entities in one database should upgrade.
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
