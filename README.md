@@ -626,7 +626,7 @@ reversal = invoice.reverse(session, datetime.now(), "Wrong client")
 session.commit()
 ```
 
-The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
+The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once. A reversal cleared against its original is reversed after `reversal.unassign(session)`, or `reversal.unclear(session)` where the original paid, such as a receipt.
 
 Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
 
@@ -653,7 +653,7 @@ session.commit()
 print(sale.created_by, sale.posted_by)
 ```
 
-Transactions keep who recorded and who posted them, deleted records who deleted them (`record.history[-1].recycled_by`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
+Transactions keep who recorded and who posted them, deleted records who deleted, restored and destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of `record.history[-1]`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. It can be one loaded by another session, such as the one that signed it in, and it must belong to the session's Entity unless the session has `ignore_isolation` set. These records follow the session only: a User set on a Transaction by hand is replaced. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
 
 ### Reports as data
 
@@ -695,7 +695,7 @@ currency.decimal_places = iso_decimal_places(currency.code)  # 2 for KES and EUR
 session.commit()
 ```
 
-Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
+Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places: a Transaction's amount is converted once and shared over its lines, so a document settled in full at its own rate leaves nothing in either currency. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
 
 ## Configuration
 
