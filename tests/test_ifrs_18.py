@@ -138,7 +138,7 @@ def test_the_cash_flow_starts_from_operating_profit(session):
     assert statement.balances["OPERATING_CASH_FLOW"] == {
         "Operating Profit": 500,
         "Current Liabilities": 90,
-        "Income Taxes": -90,
+        "Income Tax Expense": -90,
     }
     assert statement.balances["INVESTMENT_CASH_FLOW"] == {"Interest and Dividends Received": 20}
     assert statement.balances["FINANCING_CASH_FLOW"] == {
@@ -150,6 +150,35 @@ def test_the_cash_flow_starts_from_operating_profit(session):
         == usual.result_amounts
         == {"END_CASH_BALANCE": 1270, "CASHBOOK_BALANCE": 1270}
     )
+
+
+def test_the_tax_paid_is_the_expense_less_what_is_still_owed(session, year):
+    """The line is the expense, and the liability's line what was not paid of it."""
+    year(JournalEntry, "Bank", "Tax Payable", "60")
+    operating = CashflowStatement(session, ifrs_18=True).balances["OPERATING_CASH_FLOW"]
+    assert operating == {
+        "Operating Profit": 500,
+        "Current Liabilities": 30,
+        "Income Tax Expense": -90,
+    }
+
+
+def test_a_long_label_keeps_clear_of_a_large_amount(session, year):
+    """Amounts of a hundred million and more leave no room, and still get a space."""
+    year(CashSale, "Bank", "Sales", "123456789")
+    for statement in (
+        StatementOfProfitOrLoss(session),
+        StatementOfComprehensiveIncome(session),
+        CashflowStatement(session, ifrs_18=True),
+        IncomeStatement(session),
+    ):
+        lines = [line.split() for line in str(statement).splitlines()]
+        assert not [line for line in lines if any(
+            word[0].isalpha() and word[-1].isdigit() and "." in word for word in line
+        )], statement.title
+    lines = [line.split() for line in str(StatementOfProfitOrLoss(session)).splitlines()]
+    assert ["Profit", "before", "Financing", "and", "Taxes", "123457309.0000"] in lines
+    assert ["Operating", "Profit", "123457289.0000"] in lines
 
 
 def test_interest_added_to_the_loan_is_not_paid(session, year):

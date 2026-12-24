@@ -334,10 +334,12 @@ class FinancialStatement:
         for line, balance in lines.items():
             self.layout.append(("line", line, balance * factor))
             label = f"\n{self.indent}{line}"
-            # A label can be wider than the report.
-            width = max(self.width - len(label), 1)
-            content += f"{label} {balance * factor:>{width}}"
+            content += f"{label}{self._aligned(balance * factor, len(label) - 1)}"
         return content
+
+    def _aligned(self, amount, used: int) -> str:
+        """An amount at the right of a line that has `used` characters, after a space."""
+        return f" {amount:>{max(self.width - used - 1, 1)}}"
 
     def _print_result(self, result, grandtotal=False, factor=1) -> str:
         return self._print_sum(
@@ -354,6 +356,6 @@ class FinancialStatement:
         underline = f"{self.grandtotal:>{self.width}}" if grandtotal else ""
         return (
             f"{self.subtotal:>{self.width}}\n"
-            f"{label}{amount:>{self.width - len(label)}}\n"
+            f"{label}{self._aligned(amount, len(label))}\n"
             f"{underline}"
         )
