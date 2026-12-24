@@ -227,11 +227,12 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         ).label("amount")
 
     @staticmethod
-    def _set_amount(ledger, amount, transaction: Transaction) -> None:
+    def _set_amount(ledger, amount, transaction: Transaction, local=None) -> None:
         """Set the amount of a Ledger, and its rate and amount in the reporting Currency.
 
         Both sides of a double entry get the same amount, so they get the same local
-        amount and the entry balances in the reporting Currency too.
+        amount and the entry balances in the reporting Currency too. `local`, from
+        `_local_amounts`, is the local amount when it is shared out rather than rounded.
         """
         from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
             money_quantize,
@@ -240,61 +241,101 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         rate = Decimal(1 if transaction.exchange_rate is None else transaction.exchange_rate)
         ledger.amount = amount
         ledger.rate = rate
-        ledger.local_amount = money_quantize(Decimal(amount) * rate)
+        reporting = transaction.entity.currency
+        ledger.local_amount = (
+            local
+            if local is not None
+            else money_quantize(
+                Decimal(amount) * rate, reporting.decimal_places if reporting else None
+            )
+        )
 
     @staticmethod
-    def _make_compound_ledgers(
-        session,
-        posts: list,
-        folios: list,
-        transaction: Transaction,
-        entry_type: Balance.BalanceType,
-    ) -> None:
-        # Each post amount is matched against the folio amounts in turn, one Ledger for
-        # each part. A loop, so the number of Line Items is not bound by Python's
-        # recursion limit.
-        for post, amount in posts:
+    def _local_amounts(transaction: Transaction, entries: list) -> list:
+        """The local amounts of a Transaction's double entries, where they are shared out.
+
+        With the reporting Currency's decimal places set, rounding each entry on its own
+        could leave the main Account at more or less than the Transaction's amount
+        converted once, and a document settled in full at the same rate would leave a
+        local balance. The converted amount is rounded once and shared over the entries
+        on the main Account by largest remainder, as tax is. The other entries, and every
+        entry while no places are set, are None: each is rounded on its own.
+
+        Args:
+            transaction (Transaction): The Transaction being posted.
+            entries (list): (amount, on the main Account) for each double entry.
+
+        Returns:
+            list: The local amount of each entry, or None.
+        """
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            allocate_largest_remainder,
+            money_quantize,
+        )
+
+        reporting = transaction.entity.currency
+        places = reporting.decimal_places if reporting else None
+        shared = [None] * len(entries)
+        main = [i for i, (_, on_main) in enumerate(entries) if on_main]
+        if places is None or not main:
+            return shared
+        rate = Decimal(1 if transaction.exchange_rate is None else transaction.exchange_rate)
+        raw = [Decimal(entries[i][0]) * rate for i in main]
+        total = money_quantize(sum(raw, Decimal(0)), places)
+        for i, local in zip(main, allocate_largest_remainder(total, raw, places=places)):
+            shared[i] = local
+        return shared
+
+    @staticmethod
+    def _compound_parts(debit_amounts: list, credit_amounts: list) -> list:
+        """Each debit amount matched against the credit amounts in turn.
+
+        Returns:
+            list: (debited Account id, credited Account id, amount), one per part. A
+            loop, so the number of Line Items is not bound by Python's recursion limit.
+        """
+        credit_amounts = [[account, amount] for account, amount in credit_amounts]
+        parts = []
+        for debit, amount in debit_amounts:
             while amount != 0:
-                folio, folio_amount = folios[0]
+                credit, credit_amount = credit_amounts[0]
+                part = min(amount, credit_amount)
+                if part:
+                    parts.append((debit, credit, part))
+                amount -= part
+                if part == credit_amount:
+                    credit_amounts.pop(0)
+                else:
+                    credit_amounts[0][1] -= part
+        return parts
+
+    @staticmethod
+    def _post_compound(session, transaction: Transaction) -> None:
+        debit_amounts, credit_amounts = transaction.get_compound_entries()
+        parts = Ledger._compound_parts(debit_amounts, credit_amounts)
+        main = transaction.account_id
+        locals_ = Ledger._local_amounts(
+            transaction,
+            [(amount, main in (debit, credit)) for debit, credit, amount in parts],
+        )
+        # The debit Ledgers, then the credit Ledgers, each part with the same amounts
+        for entry_type in (Balance.BalanceType.DEBIT, Balance.BalanceType.CREDIT):
+            for (debit, credit, amount), local in zip(parts, locals_):
                 ledger = Ledger(
                     transaction_id=transaction.id,
                     currency_id=transaction.currency_id,
                     transaction_date=transaction.transaction_date,
                     entity_id=transaction.entity_id,
                     entry_type=entry_type,
-                    post_account_id=post,
-                    folio_account_id=folio,
+                    post_account_id=(
+                        debit if entry_type == Balance.BalanceType.DEBIT else credit
+                    ),
+                    folio_account_id=(
+                        credit if entry_type == Balance.BalanceType.DEBIT else debit
+                    ),
                 )
-                part = min(amount, folio_amount)
-                Ledger._set_amount(ledger, part, transaction)
-                amount -= part
-                if part == folio_amount:
-                    folios.pop(0)
-                else:
-                    folios[0][1] -= part
+                Ledger._set_amount(ledger, amount, transaction, local)
                 session.add(ledger)
-
-    @staticmethod
-    def _post_compound(session, transaction: Transaction) -> None:
-        # Debit amounts ledgers
-        debit_ledgers, credit_ledgers = transaction.get_compound_entries()
-        Ledger._make_compound_ledgers(
-            session,
-            debit_ledgers,
-            credit_ledgers,
-            transaction,
-            Balance.BalanceType.DEBIT,
-        )
-
-        # Credit amounts ledgers
-        debit_ledgers, credit_ledgers = transaction.get_compound_entries()
-        Ledger._make_compound_ledgers(
-            session,
-            credit_ledgers,
-            debit_ledgers,
-            transaction,
-            Balance.BalanceType.CREDIT,
-        )
 
     @staticmethod
     def _transaction_ledgers(transaction: Transaction) -> tuple:
@@ -315,17 +356,21 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _post_simple(session, transaction: Transaction) -> None:
-        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
-            line_tax_amounts_for_items,
-        )
-
-        lines = list(transaction.line_items)
-        _, tax_amounts = line_tax_amounts_for_items(lines)
+        # pylint: disable-next=protected-access
+        (_, tax_amounts), lines = transaction._line_tax_amounts()
         tax_by_line = {
             id(line_item): amount for line_item, amount in zip(lines, tax_amounts)
         }
+        # The double entries in the order they are posted: each line's tax, if any,
+        # then the line. Inclusive tax moves between the line's Account and the Tax's.
+        entries = []
         for line_item in lines:
-            amount = line_item.amount * line_item.quantity
+            if line_item.tax_id and line_item.tax.rate != 0:
+                entries.append((tax_by_line[id(line_item)], not line_item.tax_inclusive))
+            entries.append((transaction.line_amount(line_item), True))
+        locals_ = iter(Ledger._local_amounts(transaction, entries))
+        for line_item in lines:
+            amount = transaction.line_amount(line_item)
             post, folio = Ledger._transaction_ledgers(transaction)
             post.transaction_id = folio.transaction_id = transaction.id
             post.currency_id = folio.currency_id = transaction.currency_id
@@ -340,8 +385,13 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 tax_post, tax_folio = deepcopy(post), deepcopy(folio)
                 # The same quantized per-line tax the Transaction.tax summary
                 # reports, so the summary and the stored ledgers agree.
-                Ledger._set_amount(tax_post, tax_by_line[id(line_item)], transaction)
-                Ledger._set_amount(tax_folio, tax_by_line[id(line_item)], transaction)
+                tax_local = next(locals_)
+                Ledger._set_amount(
+                    tax_post, tax_by_line[id(line_item)], transaction, tax_local
+                )
+                Ledger._set_amount(
+                    tax_folio, tax_by_line[id(line_item)], transaction, tax_local
+                )
                 tax_post.post_account_id = tax_folio.folio_account_id = (
                     line_item.account_id
                     if line_item.tax_inclusive
@@ -358,8 +408,9 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 session.flush()
 
             post.tax_id = folio.tax_id = line_item.tax_id
-            Ledger._set_amount(post, amount, transaction)
-            Ledger._set_amount(folio, amount, transaction)
+            local = next(locals_)
+            Ledger._set_amount(post, amount, transaction, local)
+            Ledger._set_amount(folio, amount, transaction, local)
 
             post.post_account_id = folio.folio_account_id = transaction.account_id
             post.folio_account_id = folio.post_account_id = line_item.account_id

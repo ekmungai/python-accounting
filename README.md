@@ -641,6 +641,19 @@ for change in period.status_changes(session):
 
 `YearEnd` in `python_accounting.utils.year_end` closes a year: it carries the balances into the next Reporting Period and adds the profit to retained earnings. See [Closing the year](docs/year_end.md).
 
+### Rounding
+
+Amounts are rounded half up to 4 decimal places unless their Currency has `decimal_places` set. Set it so that everything posted is an amount that can be paid:
+
+```python
+from python_accounting.utils.rounding import iso_decimal_places
+
+currency.decimal_places = iso_decimal_places(currency.code)  # 2 for KES and EUR, 0 for JPY
+session.commit()
+```
+
+Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places: a Transaction's amount is converted once and shared over its lines, so a document settled in full at its own rate leaves nothing in either currency. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
+
 ## Configuration
 
 The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
@@ -806,16 +819,20 @@ FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
-Reversals add a column to `transaction`, closing a year adds one to `balance`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
+Reversals add a column to `transaction`, closing a year adds one to `balance`, rounding by currency adds one to `currency` and to `transaction`, and changes of a Reporting Period's status are kept in a new table, `period_status_change`, which `create_all` creates:
 
 ```sql
 -- PostgreSQL
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE REFERENCES transaction(id);
 
 ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
+ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
 
 -- MySQL and MariaDB
 ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE currency ADD COLUMN decimal_places INTEGER;
+ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
