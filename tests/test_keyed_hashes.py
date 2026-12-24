@@ -318,7 +318,7 @@ def test_readme_config_file_step(tmp_path):
     """The README's config.toml step for keyed hashes loads, and keeping the
     salt out of the file means leaving keyed false there: keyed with the
     demonstration salt fails the import."""
-    shipped = (Path(__file__).parent.parent / "config.toml").read_text(encoding="utf-8")
+    shipped = (Path(__file__).parent.parent / "python_accounting" / "config.toml").read_text(encoding="utf-8")
     config_file = tmp_path / "config.toml"
     assert 'salt = "hashing salt"' in shipped and "keyed = false" in shipped
     config_file.write_text(shipped)
