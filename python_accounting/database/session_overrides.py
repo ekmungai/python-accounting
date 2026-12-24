@@ -16,6 +16,7 @@ from sqlalchemy import select, update, inspect
 from sqlalchemy.orm import Mapped
 
 from python_accounting.models import Recycled, Entity, Assignment, Ledger
+from python_accounting.models.ledger import check_writable_hashing
 from python_accounting.models.assignment import PENDING_EXCHANGE_DIFFERENCES
 from python_accounting.exceptions import SessionEntityError
 
@@ -164,6 +165,12 @@ class SessionOverridesMixin:
         Args:
             instance (`DeclarativeBase`): The model instance.
 
+        Raises:
+            WeakHashingAlgorithmError: If a Ledger with successors is erased while the
+                configured algorithm is a weak one, before anything is changed.
+            ValueError: If a Ledger with successors is erased while the hashes are keyed
+                with a blank or the demonstration salt, before anything is changed.
+
         Returns:
             True.
 
@@ -180,6 +187,10 @@ class SessionOverridesMixin:
                     .execution_options(ignore_isolation=True, include_deleted=True)
                 ).all()
             )
+            if successors:
+                # The successors are re-hashed below: refuse settings they can't be
+                # re-hashed with before anything is changed, not after the delete.
+                check_writable_hashing()
             # Point every Ledger linked to this one at its
             # predecessor before deleting, so the foreign key stays
             # valid. That is normally only the immediate successor,

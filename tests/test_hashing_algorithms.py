@@ -160,6 +160,40 @@ def test_erase_with_a_weak_algorithm_is_refused(session, md5_documents):
     assert session.get(Ledger, ledger.id) is not None
 
 
+def _chain(session) -> list:
+    """Every Ledger's id, hash and predecessor link, soft-deleted ones included."""
+    return session.execute(
+        select(Ledger.id, Ledger.hash, Ledger.previous_hash_id)
+        .order_by(Ledger.id)
+        .execution_options(ignore_isolation=True, include_deleted=True)
+    ).all()
+
+
+def test_refused_erase_with_a_weak_algorithm_changes_nothing(session, md5_documents):
+    """Refused before the Ledger is unlinked or deleted: committing after the error
+    leaves every record, link and hash as before, and they still verify."""
+    before = _chain(session)
+    with pytest.raises(WeakHashingAlgorithmError):
+        session.erase(session.get(Ledger, md5_documents[0].ledgers[0].id))
+    session.commit()
+    session.expire_all()
+    assert _chain(session) == before
+    assert _all_secure(session, md5_documents)
+    assert not verify_ledger(session)
+
+
+def test_erasing_the_last_ledger_with_a_weak_algorithm(session, md5_documents):
+    """The last Ledger of an Entity has no successors to re-hash, so nothing is hashed
+    and the erase is not refused."""
+    last = max(
+        (ledger for document in md5_documents for ledger in document.ledgers),
+        key=lambda ledger: ledger.id,
+    )
+    assert session.erase(last) is True
+    session.commit()
+    assert session.get(Ledger, last.id) is None
+
+
 def test_rehash_to_a_new_salt(monkeypatch, session, accounts, post_document):
     """The salt can be changed the same way."""
     monkeypatch.setitem(config.hashing, "chain", "entity")
