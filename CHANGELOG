@@ -27,6 +27,13 @@
 
 - A compound Journal Entry can have any number of Line Items. Posting
   one with more than about 300 used to raise `RecursionError`.
+- An Entity loaded in a new session loads its Reporting Period and
+  Currency again. Since 3.0.0, an Entity loaded before the session had
+  one, as `get_session(engine, entity_id=...)` and setting
+  `session.entity` both do, had `reporting_period` and `currency` of
+  None, so an opening Balance could not be added. Statements that
+  select an Entity with other models stay confined to the session's
+  Entity.
 
 ## 3.0.0 - 2026-12-24
 

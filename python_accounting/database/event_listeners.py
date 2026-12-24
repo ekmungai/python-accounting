@@ -137,6 +137,11 @@ class EventListenersMixin:
                         else (lambda cls: cls.entity_id == session_entity_id)
                     ),
                     include_aliases=True,
+                    # Selecting an Entity, the criteria are for the other models in the
+                    # statement. Passed on, they would also confine what the Entity's
+                    # relationships load later, its Reporting Period and Currency, to the
+                    # session Entity of the moment: nothing, before the session has one.
+                    propagate_to_loaders=target is not Entity,
                 )
             )
 
