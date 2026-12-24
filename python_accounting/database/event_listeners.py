@@ -328,6 +328,7 @@ class EventListenersMixin:
                         to_status=period.status,
                         # pylint: disable-next=protected-access
                         reason=period._status_reason,
+                        changed_by_id=self.user_id,
                     )
                 )
 
