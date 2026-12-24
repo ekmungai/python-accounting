@@ -178,6 +178,34 @@ def test_a_reversed_invoice_is_not_outstanding(session, accounts, post):
     assert not any(schedule.balances.values())
 
 
+@pytest.mark.parametrize("credited", [False, True])
+@pytest.mark.parametrize(
+    "account, line_account, kind",
+    [
+        ("client", "sales", Account.AccountType.RECEIVABLE),
+        ("supplier", "costs", Account.AccountType.PAYABLE),
+    ],
+)
+def test_a_reversed_journal_entry_is_not_outstanding(
+    session, accounts, post, account, line_account, kind, credited
+):  # pylint: disable=too-many-positional-arguments
+    """On either side of a client or supplier, the entry owed is the one cleared."""
+    entry = post(
+        JournalEntry,
+        accounts[account],
+        [("100", {"account_id": accounts[line_account].id})],
+        credited=credited,
+    )
+    reversal = entry.reverse(session, datetime.now())
+    session.commit()
+
+    owed = entry if credited == (kind == Account.AccountType.PAYABLE) else reversal
+    assert owed.cleared(session) == Decimal(100)
+    assert not _balances(session, accounts)
+    schedule = AgingSchedule(session, kind)
+    assert not any(schedule.balances.values())
+
+
 def test_a_reversed_receipt_is_used_up(session, accounts, post):
     """It can no longer be assigned, and the invoice it was for is owed again."""
     invoice = post(
