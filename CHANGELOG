@@ -57,6 +57,13 @@
 
 ### Fixes
 
+- A Line Item deleted from a draft Transaction is no longer posted with
+  it, nor counted in its `amount` and `tax` (#120). It can't be restored
+  once the Transaction is posted without it (`PostedTransactionError`).
+  `transaction.line_items` still holds it; `current_line_items()` leaves
+  it out. Transactions already posted with a deleted Line Item keep
+  their amounts, so check those with a Line Item whose `deleted_at` is
+  set, and correct the ones that are wrong.
 - A compound Journal Entry can have any number of Line Items. Posting
   one with more than about 300 used to raise `RecursionError`.
 - An Entity loaded in a new session loads its Reporting Period and

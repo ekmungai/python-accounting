@@ -319,7 +319,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             line_tax_amounts_for_items,
         )
 
-        lines = list(transaction.line_items)
+        lines = transaction.current_line_items()
         _, tax_amounts = line_tax_amounts_for_items(lines)
         tax_by_line = {
             id(line_item): amount for line_item, amount in zip(lines, tax_amounts)
