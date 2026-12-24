@@ -27,7 +27,12 @@ from python_accounting.models import (
     ReportingPeriod,
 )
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.exceptions import MissingEntityError, MissingSessionEntityError
+from python_accounting.exceptions import (
+    CrossEntityWriteError,
+    MissingEntityError,
+    MissingSessionEntityError,
+)
+from python_accounting.database.session_overrides import check_write_isolation
 from python_accounting.models.ledger import check_writable_hashing
 from python_accounting.config import config
 
@@ -139,6 +144,46 @@ class EventListenersMixin:
             datetime.today(), current
         )
 
+    def _check_write_isolation(self, _, __) -> None:
+        # Write-side isolation: an edit to another Entity's record
+        # must not flush just because the record was loaded while the
+        # session was bound to that Entity, or with ignore_isolation
+        # reads. New records are checked when they are added; this
+        # covers edits, and records whose entity_id was changed.
+        for model in list(self.new):
+            check_write_isolation(self, model)
+        for model in list(self.dirty) + list(self.deleted):
+            check_write_isolation(self, model, require_bound=True)
+            # Stealing a record by reassigning its entity_id into the
+            # session Entity is a write to the other Entity's books:
+            # compare against the value loaded from the database.
+            if (
+                isinstance(model, IsolatingMixin)
+                and model.id is not None
+                and not self.info.get("ignore_isolation")
+            ):
+                original = self._stored_entity_id(model)
+                if original is not None and original != self.entity.id:
+                    raise CrossEntityWriteError(self.entity.id, original)
+
+    def _stored_entity_id(self, model) -> int | None:
+        # The entity_id a record was stored with, if it has been changed since. An unchanged
+        # entity_id is the stored one, which check_write_isolation has already compared, so
+        # most edits need no query. A changed one comes from the attribute's history when it
+        # was loaded before the change, and only otherwise from the database.
+        history = inspect(model).attrs.entity_id.history
+        if not history.has_changes():
+            return None
+        if history.deleted and history.deleted[0] is not None:
+            return history.deleted[0]
+        table = model.__table__
+        with self.no_autoflush:
+            return self.execute(
+                select(table.c.entity_id)
+                .where(table.c.id == model.id)
+                .execution_options(ignore_isolation=True, include_deleted=True)
+            ).scalar()
+
     def _set_session_entity(self, object_) -> None:
         # An Entity added in a transaction that was rolled back is transient again, and its
         # Reporting Period is gone, so the next record added chooses the Entity afresh.
@@ -161,6 +206,8 @@ class EventListenersMixin:
         # needs the new Reporting Period would be checked against the previous year, so it
         # is kept out of the session until the new period is there.
         hold_back = isinstance(object_, _PERIOD_RECORDS) and self._year_has_changed()
+        check_write_isolation(self, object_)
+
         if (
             not hold_back
             and self.entity.reporting_period is not None
@@ -328,9 +375,17 @@ def register_listeners(session_class) -> None:
         session_class, "transient_to_pending", EventListenersMixin._set_object_index
     )
     event.listen(
+        session_class, "detached_to_persistent", EventListenersMixin._set_session_entity
+    )
+    # Write isolation first: a cross-Entity write is refused before
+    # any hashing check, lock, validation or timestamp touches it.
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._check_write_isolation
+    )
+    event.listen(
         session_class, "before_flush", EventListenersMixin._check_hashing_algorithm
     )
-    # The Entity locks come first: validation numbers new Transactions under them.
+    # The Entity locks come next: validation numbers new Transactions under them.
     event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)
     event.listen(session_class, "before_flush", EventListenersMixin._validate_model)
     event.listen(

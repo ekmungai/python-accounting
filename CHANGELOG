@@ -2,6 +2,14 @@
 
 ### Breaking changes
 
+- Entity isolation now covers writes. A session bound to one Entity
+  refuses to add, edit, delete, restore, destroy or erase another
+  Entity's records, raising `CrossEntityWriteError`; queries were
+  already confined. Switch the session to the other Entity first, or
+  set `ignore_isolation` on the session for deliberate cross-Entity
+  administration. Creating a new Entity while bound to another is
+  still allowed, and its records can be added once the session is
+  switched to it.
 - The MySQL and PostgreSQL drivers are no longer installed with the
   library (#37). They are the extras `mysql` (mysqlclient) and
   `postgres` (psycopg2), so a plain `pip install python-accounting`
@@ -269,6 +277,7 @@
 
 ### Upgrading
 
+- One session writes one Entity's records (`CrossEntityWriteError`). Code that adds or edits records of several Entities in one session opens a session per Entity, with `get_session(engine, entity_id=...)`, or sets `session.entity` before each Entity's writes. Cross-Entity administration sets `ignore_isolation` on the session.
 - MySQL and PostgreSQL users: install the driver's extra, `pip install "python-accounting[postgres]"` or `pip install "python-accounting[mysql]"` (`poetry add "python-accounting[postgres]"` with Poetry). Without it, creating the engine fails with SQLAlchemy's error that the driver module can't be found (#37).
 - Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
 - `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
