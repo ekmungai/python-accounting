@@ -97,23 +97,28 @@ def test_line_item_isolation(session, entity, currency):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            LineItem(
-                narration="Test line item one",
-                account_id=account.id,
-                amount=10,
-                entity_id=entity.id,
-            ),
-            LineItem(
-                narration="Test line item two",
-                account_id=account.id,
-                amount=5,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        LineItem(
+            narration="Test line item one",
+            account_id=account.id,
+            amount=10,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        LineItem(
+            narration="Test line item two",
+            account_id=account.id,
+            amount=5,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     line_itemes = session.scalars(select(LineItem)).all()
 

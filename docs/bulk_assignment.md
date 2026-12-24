@@ -52,6 +52,7 @@ def post(transaction_type, date, main_account, line_account, amount):
     transaction.line_items.add(line_item)
     session.add(transaction)
     transaction.post(session)
+    session.commit()
     return transaction
 
 
