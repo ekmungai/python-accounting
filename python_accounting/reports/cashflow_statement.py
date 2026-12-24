@@ -184,6 +184,9 @@ class CashflowStatement(FinancialStatement):
         cash = Account.AccountType.BANK.name
         depreciation = set(definitions["PROVISIONS"]["account_types"])
 
+        settled, settled_in_period = settled_pairs(
+            self.session, self.start_date, self.end_date
+        )
         adjustments = defaultdict(int)
         self.non_cash = []
         for (post, folio), amount in sorted(
@@ -194,20 +197,25 @@ class CashflowStatement(FinancialStatement):
             # Both sides are in the movements, with opposite signs.
             adjustments[owner[post]] += amount
             adjustments[owner[folio]] -= amount
-            if not (profit | depreciation) & {post, folio}:
+            if (profit | depreciation) & {post, folio}:
+                continue
+            # What was paid for within the period did move cash, and is in its section.
+            without_cash = abs(amount) - sum(
+                abs(settled_in_period.get(pair, 0))
+                for pair in ((post, folio), (folio, post))
+            )
+            if without_cash > 0:
                 debit, credit = (post, folio) if amount > 0 else (folio, post)
                 self.non_cash.append(
                     {
                         "debit": Account.AccountType[debit].value,
                         "credit": Account.AccountType[credit].value,
-                        "amount": abs(amount),
+                        "amount": without_cash,
                     }
                 )
 
         # Settling such a Transaction is when its cash moves.
-        for (post, folio), amount in settled_pairs(
-            self.session, self.start_date, self.end_date
-        ).items():
+        for (post, folio), amount in settled.items():
             if folio in outside:
                 adjustments[owner[post]] -= amount
                 adjustments[owner[folio]] += amount

@@ -144,13 +144,14 @@ def _lines(session, transaction_ids) -> dict:
 
 def settled_pairs(  # pylint: disable=too-many-locals
     session, start_date, end_date
-) -> dict:
+) -> tuple:
     """
     What the payments and receipts of the period settled, by what was bought or sold.
 
     A Supplier Payment assigned to a bill for equipment paid for equipment, not for goods
     or services. An Assignment that settles part of a Transaction settles the same part of
-    each of its lines.
+    each of its lines. A Journal Entry that settles one counts for the part of it that
+    moved a Bank Account, and a Credit or Debit Note, which moves none, for nothing.
 
     Args:
         session (Session): The accounting session.
@@ -158,41 +159,56 @@ def settled_pairs(  # pylint: disable=too-many-locals
         end_date (datetime): The latest transaction date, and Assignment date.
 
     Returns:
-        dict: The amount, by the names of the Account type of the supplier or client and
-        the one on the other side of the Transaction that was settled. A payment is negative.
+        tuple: The amount, by the names of the Account type of the supplier or client and
+        the one on the other side of the Transaction that was settled, a payment negative;
+        and the same for only the Transactions that are themselves dated in the period.
     """
-    kinds = Transaction.TransactionType
-    settling = aliased(Transaction, flat=True)
+    settling, assigned = aliased(Transaction, flat=True), aliased(Transaction, flat=True)
     assignments = session.execute(
         select(
             Assignment.assigned_id,
             Assignment.amount,
+            settling.id,
             settling.account_id,
             settling.exchange_rate,
+            assigned.transaction_date >= start_date,
         )
         .join(settling, settling.id == Assignment.transaction_id)
+        .join(assigned, assigned.id == Assignment.assigned_id)
         .where(Assignment.entity_id == session.entity.id)
         .where(Assignment.assigned_type != Balance.__name__)
         .where(Assignment.assignment_date <= end_date)
         .where(settling.transaction_date >= start_date)
         .where(settling.transaction_date <= end_date)
-        .where(
-            settling.transaction_type.in_((kinds.SUPPLIER_PAYMENT, kinds.CLIENT_RECEIPT))
-        )
     ).all()
     if not assignments:
-        return {}
+        return {}, {}
 
-    lines = _lines(session, {assigned_id for assigned_id, *_ in assignments})
+    lines = _lines(
+        session,
+        {row[0] for row in assignments} | {row[2] for row in assignments},
+    )
+    cash = Account.AccountType.BANK.name
     local = session.entity.currency_id is not None
-    settled = defaultdict(Decimal)
-    for assigned_id, amount, account_id, rate in assignments:
+    settled, in_period = defaultdict(Decimal), defaultdict(Decimal)
+    for assigned_id, amount, settling_id, account_id, rate, recent in assignments:
         shares = lines[assigned_id, account_id]
         total = sum(shares.values())
-        if not total:
+        paid = lines[settling_id, account_id]
+        paid_total = sum(paid.values())
+        if not total or not paid_total:
             continue
+        # The part of the settling Transaction that a Bank Account was on the other side of
+        amount *= sum(part for (_, other), part in paid.items() if other == cash)
+        amount /= paid_total
         if local:
             amount *= rate or 1
         for pair, share in shares.items():
-            settled[pair] += money_quantize(amount * share / abs(total))
-    return settled
+            part = amount * share / abs(total)
+            settled[pair] += part
+            if recent:
+                in_period[pair] += part
+    return tuple(
+        {pair: money_quantize(amount) for pair, amount in amounts.items() if amount}
+        for amounts in (settled, in_period)
+    )
