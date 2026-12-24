@@ -626,7 +626,7 @@ reversal = invoice.reverse(session, datetime.now(), "Wrong client")
 session.commit()
 ```
 
-The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
+The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once. A reversal cleared against its original is reversed after `reversal.unassign(session)`, or `reversal.unclear(session)` where the original paid, such as a receipt.
 
 Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
 
