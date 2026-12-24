@@ -27,13 +27,21 @@ applied.
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from sqlalchemy import delete, select, update
-from python_accounting.models import Balance, Entity, Recyclable, ReportingPeriod
+from sqlalchemy import delete, insert, select, update
+from python_accounting.models import (
+    Balance,
+    Entity,
+    PeriodStatusChange,
+    Recyclable,
+    ReportingPeriod,
+)
 
 CLOSED_PERIOD = "Reporting Period is closed"
 """(str): Why a finding cannot be repaired: one of its periods is closed."""
 MISSING_PERIOD = "Reporting Period does not exist"
 """(str): Why a finding cannot be repaired: it has no period to move to."""
+REPAIR_REASON = "Reopened by reporting_period_repair"
+"""(str): The reason recorded when a repair reopens the running period."""
 REPAIR_CAVEAT = (
     "Balances saved by versions up to 2.1.0 may be missed or listed by mistake, "
     "because they are matched on created_at, which held the time the application "
@@ -200,6 +208,17 @@ def _replace(session, connection, period: ReportingPeriod, previous) -> None:
         .where(periods.c.id == previous.id)
         .values(status=ReportingPeriod.Status.OPEN)
     )
+    # Written through Core, which the session's record of status changes does not see
+    if previous.status != ReportingPeriod.Status.OPEN:
+        connection.execute(
+            insert(PeriodStatusChange.__table__).values(
+                reporting_period_id=previous.id,
+                entity_id=entity_id,
+                from_status=previous.status,
+                to_status=ReportingPeriod.Status.OPEN,
+                reason=REPAIR_REASON,
+            )
+        )
     _touch_updated_at(connection, entity_id, previous.id)
     # Destroyed rather than recycled, as its period count will be used again
     connection.execute(delete(periods).where(periods.c.id == period.id))

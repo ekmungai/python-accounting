@@ -626,7 +626,7 @@ reversal = invoice.reverse(session, datetime.now(), "Wrong client")
 session.commit()
 ```
 
-The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once.
+The reversal is a Journal Entry that posts the opposite of every Ledger, tax included, at the same exchange rate, and `reversal.reverses_id` links it to the original. An invoice, bill, receipt or payment is cleared against its reversal, so neither stays outstanding. Remove any Assignments first (`receipt.unassign(session)` or `invoice.unclear(session)`). A Transaction can be reversed once. A reversal cleared against its original is reversed after `reversal.unassign(session)`, or `reversal.unclear(session)` where the original paid, such as a receipt.
 
 Closing a Reporting Period stops anything more being posted to it. Reopening one is allowed, and every change of status is kept:
 
@@ -695,7 +695,7 @@ currency.decimal_places = iso_decimal_places(currency.code)  # 2 for KES and EUR
 session.commit()
 ```
 
-Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
+Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places: a Transaction's amount is converted once and shared over its lines, so a document settled in full at its own rate leaves nothing in either currency. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
 
 ## Configuration
 
