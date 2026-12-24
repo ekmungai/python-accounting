@@ -11,7 +11,7 @@ edit, delete, restore, destroy and erase were not.
 """
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from python_accounting.exceptions import CrossEntityWriteError
@@ -175,13 +175,60 @@ def test_stealing_record_by_entity_id_refused(session, entity, currency):
     session.rollback()
 
 
+def test_stealing_a_loaded_record_by_entity_id_refused(session, entity, currency):
+    """The stored entity_id comes from the attribute's history when it was loaded."""
+    _, _, account2, _ = _two_entities(session, entity, currency)
+
+    session.info["ignore_isolation"] = True
+    session.refresh(account2)
+    session.info["ignore_isolation"] = False
+    assert account2.entity_id != entity.id
+    account2.entity_id = entity.id
+    with pytest.raises(CrossEntityWriteError):
+        session.flush()
+    session.rollback()
+
+
+def test_edits_read_no_stored_entity_id(engine, session, entity, currency):
+    """Editing records without moving them adds no query to the flush: the stored
+    entity_id is only read when it was changed."""
+    accounts = [
+        Account(
+            name=f"Bank {index}",
+            account_type=Account.AccountType.BANK,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        for index in range(5)
+    ]
+    session.add_all(accounts)
+    session.commit()
+    for account in accounts:
+        assert account.name  # loaded before counting
+    statements = []
+
+    def count(_conn, _cursor, statement, *_):
+        statements.append(statement.split()[0].upper())
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        with session.no_autoflush:
+            for account in accounts:
+                account.name += " renamed"
+        session.flush()
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert "SELECT" not in statements
+    session.commit()
+
+
 def test_unbound_session_edit_refused(session, entity, currency):
     """Editing an existing record with no session Entity raises."""
     _, account1, _, _ = _two_entities(session, entity, currency)
 
     session.entity = None
     account1.name = "Renamed"
-    with pytest.raises(CrossEntityWriteError):
+    with pytest.raises(CrossEntityWriteError, match=r"get_session\(engine, entity_id"):
         session.flush()
     session.rollback()
 

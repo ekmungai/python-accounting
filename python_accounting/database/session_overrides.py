@@ -51,13 +51,12 @@ def check_write_isolation(
         if require_bound:
             raise CrossEntityWriteError(None, getattr(instance, "entity_id", None))
         return
-    # No autoflush while reading ids: loading an expired Entity
-    # would flush, and a flush here can validate records whose
-    # Reporting Period is still being set up (first sale of a year).
-    with session.no_autoflush:
-        session_entity_id = session_entity.id
-    if session_entity_id is None:
+    # The id comes from the identity key, so an Entity expired by a commit is not loaded
+    # again on every flush. A pending Entity has no id yet, and nothing to compare.
+    identity = inspect(session_entity).identity
+    if identity is None:
         return
+    session_entity_id = identity[0]
     if isinstance(instance, Entity):
         # Adding or editing an Entity is not checked here: creating
         # one while bound to another is how a second Entity starts,

@@ -731,9 +731,15 @@ class CrossEntityWriteError(AccountingExeption):
             if session_entity_id is not None
             else "not bound to an Entity"
         )
+        switch = (
+            "Switch the session Entity first"
+            if session_entity_id is not None
+            else "Open the session with get_session(engine, entity_id=...) or set "
+            "session.entity first"
+        )
         self.message = (
             f"Session is {bound} and cannot write a record of Entity "
-            f"{record_entity_id}. Switch the session Entity first, or "
+            f"{record_entity_id}. {switch}, or "
             "set ignore_isolation for deliberate cross-Entity "
             "administration."
         )
