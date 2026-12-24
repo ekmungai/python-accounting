@@ -230,6 +230,73 @@ def test_converted_amounts_are_rounded_to_the_reporting_currency(
         assert amount == round(Decimal(amount), 2)
 
 
+@pytest.mark.parametrize(
+    "places, rate, local",
+    [(0, "1.5", "5"), (2, "1.005", "3.02"), (None, "1.005", "3.015")],
+)
+def test_a_document_paid_in_full_at_its_rate_leaves_nothing(
+    session, entity, currency, places, rate, local
+):
+    """Its lines are converted as one amount, so the payment clears it in both currencies."""
+    kinds = Account.AccountType
+    entity.currency_id = currency.id
+    entity.multi_currency = True
+    currency.decimal_places = places
+    euro = Currency(name="Euro", code="EUR", decimal_places=2, entity_id=entity.id)
+    session.add(euro)
+    session.flush()
+    client, bank, sales, costs, differences = (
+        Account(name=name, account_type=kind, currency_id=currency_id, entity_id=entity.id)
+        for name, kind, currency_id in (
+            ("Client", kinds.RECEIVABLE, euro.id),
+            ("Euro Bank", kinds.BANK, euro.id),
+            ("Sales", kinds.OPERATING_REVENUE, currency.id),
+            ("Costs", kinds.DIRECT_EXPENSE, currency.id),
+            ("Differences", kinds.NON_OPERATING_REVENUE, currency.id),
+        )
+    )
+    session.add_all([client, bank, sales, costs, differences])
+    session.flush()
+    entity.exchange_differences_account_id = differences.id
+    session.commit()
+
+    def post(document, account, lines, **kwargs):
+        items = [
+            LineItem(narration="Line", account_id=line_account.id, amount=Decimal(amount),
+                     entity_id=entity.id)
+            for line_account, amount in lines
+        ]
+        session.add_all(items)
+        session.flush()
+        document = document(narration="Document", transaction_date=datetime.now(),
+                            account_id=account.id, exchange_rate=Decimal(rate),
+                            entity_id=entity.id, **kwargs)
+        session.add(document)
+        session.flush()
+        document.line_items.update(items)
+        session.flush()
+        document.post(session)
+        session.commit()
+        return document
+
+    invoice = post(ClientInvoice, client, [(sales, "1.00")] * 3)
+    assert client.closing_balance(session, local=True) == Decimal(local)
+    receipt = post(ClientReceipt, client, [(bank, "3.00")])
+    receipt.bulk_assign(session)
+    session.commit()
+
+    assert invoice.cleared(session) == Decimal(3)
+    assert client.closing_balance(session) == 0
+    assert client.closing_balance(session, local=True) == 0
+    assert sales.closing_balance(session, local=True) == -Decimal(local)
+
+    entry = post(JournalEntry, bank, [(costs, "1.00")] * 3, compound=True,
+                 main_account_amount=Decimal(3))
+    assert entry.contribution(session, bank, local=True) == -Decimal(local)
+    assert not verify_ledger(session)
+    assert not verify_transactions(session)
+
+
 @pytest.mark.parametrize("places", [-1, 5, Decimal("1.5")])
 def test_invalid_decimal_places(session, currency, places):
     """Amounts are stored with 4 decimal places."""
