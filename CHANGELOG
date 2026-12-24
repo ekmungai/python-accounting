@@ -2,6 +2,74 @@
 
 ### Breaking changes
 
+- Records that posted Transactions rely on can no longer be changed in
+  ways that alter what was posted. Refused are: any change but the
+  narration to a posted Transaction's Line Items, or adding a Line
+  Item to it by id (`PostedTransactionError`); the account type or
+  currency of an Account that has Ledgers or opening Balances, and
+  the rate or Account of a posted Tax (`PostedRecordError`; add
+  another Tax for a new rate); and adding, changing or deleting a
+  Balance in a closed Reporting Period (`ClosedReportingPeriodError`).
+- `session.delete` and `session.destroy` refuse a Ledger with
+  `PostedTransactionError`, as one side of an entry would be left
+  without the other. `session.destroy` refuses whatever
+  `session.delete` does. `session.erase` still removes a Ledger and
+  re-links the chain.
+- Posting validates the Transaction again, so a draft can't be posted
+  into a Reporting Period closed since it was saved, nor a compound
+  Journal Entry whose Line Items stopped balancing. The Accounts and
+  Taxes of the Line Items must belong to the Transaction's Entity and
+  not be deleted (`UnavailableAccountError`).
+
+### Added
+
+- `transaction.reverse(session, date, narration)`, which corrects a
+  posted Transaction with a Journal Entry that posts the opposite of
+  each of its Ledgers, tax included, at the same rate. The new
+  `reverses_id` column links the two, once per Transaction. An
+  invoice, bill, receipt or payment is cleared against its reversal.
+  `ReversalError` says why a Transaction can't be reversed. See
+  Upgrading for the column.
+- Every change of a Reporting Period's status is kept in the new
+  `period_status_change` table, so reopening a closed period leaves a
+  record. `period.change_status(session, status, reason)` records a
+  reason with it and `period.status_changes(session)` lists them.
+- `verify_transactions(session)` in
+  `python_accounting.utils.ledger_verification`, which finds posted
+  Transactions whose Ledgers don't balance or don't match the
+  document, and `ledger_checkpoint` with `verify_checkpoint`, which
+  find Ledgers removed from the end of the chain. `verify_ledger` also
+  reports Ledgers marked deleted, with the reason `"deleted"`.
+
+### Fixes
+
+- A compound Journal Entry can have any number of Line Items. Posting
+  one with more than about 300 used to raise `RecursionError`.
+
+### Upgrading
+
+- Reversals need a new column on `transaction`, and `create_all`
+  creates the new `period_status_change` table. The README's
+  Configuration section has the SQL.
+
+## 3.0.0 - 2026-12-24
+
+### Breaking changes
+
+- Entity isolation now covers writes. A session bound to one Entity
+  refuses to add, edit, delete, restore, destroy or erase another
+  Entity's records, raising `CrossEntityWriteError`; queries were
+  already confined. Switch the session to the other Entity first, or
+  set `ignore_isolation` on the session for deliberate cross-Entity
+  administration. Creating a new Entity while bound to another is
+  still allowed, and its records can be added once the session is
+  switched to it.
+- The MySQL and PostgreSQL drivers are no longer installed with the
+  library (#37). They are the extras `mysql` (mysqlclient) and
+  `postgres` (psycopg2), so a plain `pip install python-accounting`
+  needs no compiler or database client libraries and uses SQLite.
+  Anyone using MySQL or PostgreSQL adds the extra when upgrading:
+  `pip install "python-accounting[postgres]"` or `[mysql]`.
 - `Transaction.post` refuses a Transaction that is already posted with
   `PostedTransactionError`. Posting one twice used to write its
   Ledgers again, which doubled its amount in every report and still
@@ -34,8 +102,9 @@
   `ForeignCurrencyAccountError`. An Entity with no reporting currency
   set behaves as before. Reports also refuse to add accounts in
   different currencies together, at statement level as well as per
-  section, raising `MixedCurrencyError` naming the currencies. There
-  is still no conversion.
+  section, raising `MixedCurrencyError` naming the currencies.
+  Conversion to a reporting currency is the exchange rates bullet
+  below.
 - Reports refuse only the amounts they add together: a report raises
   `MixedCurrencyError` when the accounts it sums are in more than one
   currency, counting net profit on the balance sheet. An account in
@@ -112,44 +181,31 @@
   `Decimal(float)` would carry the float's binary expansion into the
   money value. Pass an int, a str or a Decimal instead.
 
-- Records that posted Transactions rely on can no longer be changed in
-  ways that alter what was posted. Refused are: any change but the
-  narration to a posted Transaction's Line Items, or adding a Line
-  Item to it by id (`PostedTransactionError`); the account type or
-  currency of an Account that has Ledgers or opening Balances, and
-  the rate or Account of a posted Tax (`PostedRecordError`; add
-  another Tax for a new rate); and adding, changing or deleting a
-  Balance in a closed Reporting Period (`ClosedReportingPeriodError`).
-- `session.delete` and `session.destroy` refuse a Ledger with
-  `PostedTransactionError`, as one side of an entry would be left
-  without the other. `session.destroy` refuses whatever
-  `session.delete` does. `session.erase` still removes a Ledger and
-  re-links the chain.
-- Posting validates the Transaction again, so a draft can't be posted
-  into a Reporting Period closed since it was saved, nor a compound
-  Journal Entry whose Line Items stopped balancing. The Accounts and
-  Taxes of the Line Items must belong to the Transaction's Entity and
-  not be deleted (`UnavailableAccountError`).
-
 ### Added
 
-- `transaction.reverse(session, date, narration)`, which corrects a
-  posted Transaction with a Journal Entry that posts the opposite of
-  each of its Ledgers, tax included, at the same rate. The new
-  `reverses_id` column links the two, once per Transaction. An
-  invoice, bill, receipt or payment is cleared against its reversal.
-  `ReversalError` says why a Transaction can't be reversed. See
-  Upgrading for the column.
-- Every change of a Reporting Period's status is kept in the new
-  `period_status_change` table, so reopening a closed period leaves a
-  record. `period.change_status(session, status, reason)` records a
-  reason with it and `period.status_changes(session)` lists them.
-- `verify_transactions(session)` in
-  `python_accounting.utils.ledger_verification`, which finds posted
-  Transactions whose Ledgers don't balance or don't match the
-  document, and `ledger_checkpoint` with `verify_checkpoint`, which
-  find Ledgers removed from the end of the chain. `verify_ledger` also
-  reports Ledgers marked deleted, with the reason `"deleted"`.
+- Keyed Ledger hashes (#82). With `keyed = true` under `[hashing]`, or
+  `configure_hashing(keyed=True)`, every Ledger hash is an HMAC keyed
+  with the salt, so changing what a record's hash covers and
+  recomputing the hashes after it fails verification unless the salt is
+  known. A record marked deleted, or an Entity's newest records
+  removed, still pass `verify_ledger`. Unkeyed, the salt
+  enters only each chain's first hash. Off by default, so existing
+  hashes keep verifying. Keyed hashes refuse the demonstration salt
+  and a blank one, also when set on `config.hashing` directly.
+  `rehash_ledgers(session, to_hashing={"salt": ..., "keyed": True})`
+  keys the records of an existing database.
+
+- Weak hashing algorithms are refused for new hashes (#70). Posting,
+  erasing a Ledger record and re-hashing write new hashes only with
+  `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`,
+  `blake2b` or `blake2s` (`config.STRONG_ALGORITHMS`), and raise
+  `WeakHashingAlgorithmError` before anything is written otherwise.
+  Records hashed with a weak algorithm still verify. `rehash_ledgers`
+  takes `from_hashing` and `to_hashing`, the salt, algorithm and chain
+  to re-hash between, so a database moves off a weak algorithm or to a
+  new salt the way it changes chain. `configure_hashing` and
+  config.toml refuse an algorithm hashlib doesn't know.
+
 - `chain = "entity"` under `[hashing]` in `config.toml`, or `configure_hashing(chain="entity")`, an opt-in hash chain that links each Ledger record to the previous Ledger record of its Entity. The default, `"legacy"`, links to the record whose id is one less, which is often not a Ledger record, so the chain has gaps. Records verify only under the setting they were hashed with. An unknown value raises `ValueError` when `config.toml` loads (#44, #45).
 - `amount_precision` under `[database]` in `config.toml`, the number of digits of amount and quantity columns, 4 of them decimals. It defaults to 19, so 15 integer digits, and goes up to 28. It is read when the models are imported. SQLite stores amounts as floating point, so it keeps about 15 significant digits whatever the setting (#46, #47).
 - `rehash_ledgers(session, from_chain, to_chain)` in `python_accounting.utils.ledger_rehash`, which re-hashes every Ledger record under another hash chain, so a database with Ledgers can move from `legacy` to `entity`. It refuses, changing nothing, if any record fails verification under the old chain, and leaves the commit to the caller. `Ledger.get_hash` takes the chain to hash under (#53). It also records each record's predecessor in `previous_hash_id`, under either chain the previous Ledger of the same Entity, as posting stores it, and NULL for an Entity's first.
@@ -158,11 +214,21 @@
 - `python_accounting.utils.ledger_verification.backfill_previous_hash_id(session)`, which fills the stored predecessor link for rows written before the link was recorded. It changes no hash; see Upgrading.
 - `StatementOfChangesInEquity` in `python_accounting.reports`, the statement of changes in equity (IAS 1.106, ASC 505-10-50-2). Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. A statement starting after the start of the Reporting Period opens with the profit earned before its start date as profit brought forward (`PROFIT_BROUGHT_FORWARD` in `result_amounts`), so the closing balance ties to Total Equity on the balance sheet for any start date.
 - Current and non-current subtotals on the balance sheet (IAS 1.60), printed and in `result_amounts` as `CURRENT_ASSETS`, `NON_CURRENT_ASSETS`, `CURRENT_LIABILITIES`, and `NON_CURRENT_LIABILITIES`. Which account types fall in each group is configuration under `reports.balance_sheet.classification` in `config.toml`; by default `CONTROL` (tax) accounts are current liabilities.
+- `get_session` takes an `entity_id`, for a session whose first step is
+  a query or a report. Without an Entity, such a session now raises
+  `MissingSessionEntityError`, which says how to set one, instead of a
+  bare `AttributeError`. The new error is both a `MissingEntityError`
+  and an `AttributeError`, so code that catches either still works.
+- A Foreign Currencies example in the docs (#66) follows a EUR invoice for a USD Entity through its rate, a month-end retranslation and its reversal, and settlement at another rate. A test runs the example and checks every figure it prints.
 
 ### Fixes
 
-- A compound Journal Entry can have any number of Line Items. Posting
-  one with more than about 300 used to raise `RecursionError`.
+- The README's Usage example runs again: it commits after posting each
+  Transaction, as the library no longer commits, so the Assignment no
+  longer finds them unposted. A test runs the example and checks its
+  figures and reports (#97). The bulk assignment example in the docs
+  had the same fault and is fixed too; a test runs the docs examples
+  that post.
 - A Transaction, Line Item, Assignment or Balance can be the first
   record added in a new year. A Transaction used to fail with
   `MissingReportingPeriodError`, because it was validated before the
@@ -176,6 +242,17 @@
   not have, was checked. Posting a zero rated Line Item writes no tax
   Ledgers, and its other Ledgers carry the Tax's id, so zero rated
   sales can still be told apart from untaxed ones.
+- The README and this changelog no longer say there is no currency
+  conversion, the README states plainly that Entity isolation is
+  query scoping for trusted code and not a security boundary, and
+  its front page no longer understates what recomputing the Ledger
+  hash chain needs: unless the hashes are keyed, the salt only
+  starts the chain, and keyed hashes need the salt to recompute.
+- Security: a statement that selects `Entity` together with another
+  model, such as `select(Entity, Ledger)`, returned the other model's
+  records for every Entity. It is now confined to the session's
+  Entity, as other statements are. Applications that keep several
+  customers' books as Entities in one database should upgrade.
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
@@ -195,6 +272,12 @@
 - `Transaction.is_secure` returns False for an unposted Transaction
   with no Ledgers. `all()` of an empty list previously reported it
   secure, although there was nothing to verify.
+
+- A Transaction saved in one session can be edited or posted from
+  another. Every type but the Journal Entry failed with
+  `AttributeError`, because its Account rules were set when it was
+  constructed and not when it was loaded. Contra Entries loaded from
+  the database now refuse taxed Line Items too.
 
 ### Changed
 
@@ -254,11 +337,14 @@
   `docs/presentation_mapping.md` is new and maps each statement to
   the standard paragraphs: what is met, where
   the gaps are (no comparative column, no other comprehensive
-  income), and what is left to the preparer (notes, interest and
-  income taxes paid, non-cash investing and financing disclosures).
+  income, non-cash investing and financing activities not left out of
+  the cashflow statement), and what is left to the preparer (notes,
+  interest and income taxes paid).
 
 ### Upgrading
 
+- One session writes one Entity's records (`CrossEntityWriteError`). Code that adds or edits records of several Entities in one session opens a session per Entity, with `get_session(engine, entity_id=...)`, or sets `session.entity` before each Entity's writes. Cross-Entity administration sets `ignore_isolation` on the session.
+- MySQL and PostgreSQL users: install the driver's extra, `pip install "python-accounting[postgres]"` or `pip install "python-accounting[mysql]"` (`poetry add "python-accounting[postgres]"` with Poetry). Without it, creating the engine fails with SQLAlchemy's error that the driver module can't be found (#37).
 - Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
 - `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
 - `amount_precision`: the default is now 19 digits. `create_all` does not alter existing tables, so tables created with the old 13-digit default keep 13-digit columns until you widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself; the README's Configuration section has the SQL.
@@ -269,6 +355,8 @@
   On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
 - Post through a session from `get_session`. A plain SQLAlchemy Session no longer hashes new Ledger records, so they are stored with a NULL hash and fail `is_secure`, and it no longer refreshes `updated_at`.
 - Foreign key names apply to tables created from now on. Existing databases keep the names they were created with (on MySQL, for example, `account_ibfk_1`), so tools that compare constraint names, such as Alembic's autogenerate, may report the difference.
+- Keyed hashes (#82) are opt-in, and existing hashes are unchanged. To key an existing database's records, re-hash them with `rehash_ledgers(session, to_hashing={"salt": your_salt, "keyed": True})` while nothing else posts, then set `keyed = true` and the salt and commit; the README's Configuration section has the steps. `configure_hashing` now also resets `keyed` to false unless it is given.
+- Weak hashing algorithms (#70): with `algorithm` set to one other than `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s`, such as `md5` or `sha1`, posting raises `WeakHashingAlgorithmError`. Existing records still verify. Before posting again, re-hash them with `rehash_ledgers(session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"})`, then configure the new algorithm and commit; the README's Configuration section has the steps. An algorithm hashlib doesn't know now fails when it is configured rather than when posting.
 - Timestamps: `created_at` and `updated_at` now have a UTC server
   default. They are already `NOT NULL`. Existing deployments add the
   default to the two columns on every table that carries them
@@ -321,9 +409,6 @@
   links when the chain is `entity`, so fill them once with
   `backfill_previous_hash_id(session)` and commit. It changes no
   hash.
-- Reversals need a new column on `transaction`, and `create_all`
-  creates the new `period_status_change` table. The README's
-  Configuration section has the SQL.
 
 ## 2.1.0 - 2026-10-30
 

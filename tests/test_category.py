@@ -65,21 +65,26 @@ def test_category_isolation(session, entity):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Category(
-                name="Test Category One",
-                category_account_type=Account.AccountType.BANK,
-                entity_id=entity.id,
-            ),
-            Category(
-                name="Test Category Two",
-                category_account_type=Account.AccountType.RECEIVABLE,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Category(
+            name="Test Category One",
+            category_account_type=Account.AccountType.BANK,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        Category(
+            name="Test Category Two",
+            category_account_type=Account.AccountType.RECEIVABLE,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     categories = session.scalars(select(Category)).all()
 
