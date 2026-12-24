@@ -237,6 +237,22 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
         if period.status == ReportingPeriod.Status.CLOSED:
             raise ClosedReportingPeriodError(period)
 
+    def validate_restore(self, session) -> None:
+        """
+        Validates if the Balance can be restored: a closed Reporting Period's figures are
+        final, whether a Balance is added to it anew or brought back.
+
+        Args:
+            session (Session): The accounting session to which the Balance belongs.
+
+        Raises:
+            ClosedReportingPeriodError: If the Balance's Reporting Period is closed.
+
+        Returns:
+            None
+        """
+        self.validate_delete(session)
+
     def validate(self, session) -> None:
         # pylint: disable=line-too-long
         """

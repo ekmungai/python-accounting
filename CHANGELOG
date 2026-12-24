@@ -8,8 +8,10 @@
   Item to it by id (`PostedTransactionError`); the account type or
   currency of an Account that has Ledgers or opening Balances, and
   the rate or Account of a posted Tax (`PostedRecordError`; add
-  another Tax for a new rate); and adding, changing or deleting a
-  Balance in a closed Reporting Period (`ClosedReportingPeriodError`).
+  another Tax for a new rate); and adding, changing, deleting or
+  restoring a Balance in a closed Reporting Period
+  (`ClosedReportingPeriodError`). A deleted Balance counts as use of
+  its Account, as it can be restored.
 - `session.delete` and `session.destroy` refuse a Ledger with
   `PostedTransactionError`, as one side of an entry would be left
   without the other. `session.destroy` refuses whatever

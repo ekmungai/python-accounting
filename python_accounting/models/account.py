@@ -643,7 +643,10 @@ class Account(IsolatingMixin, Recyclable):
 
         return any(
             session.scalars(
-                query.limit(1).execution_options(ignore_isolation=True)
+                # A deleted Balance counts: it can be restored onto the Account.
+                query.limit(1).execution_options(
+                    ignore_isolation=True, include_deleted=True
+                )
             ).first()
             is not None
             for query in (
