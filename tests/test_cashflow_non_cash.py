@@ -135,6 +135,76 @@ def test_bought_on_credit_and_paid_later(session, accounts):
     assert flows["INVESTMENT"] == {"Non Current Assets": -150}
 
 
+def test_what_is_paid_in_the_period_is_not_listed_as_without_cash(session, accounts):
+    """Only the part still owed at the end was bought without cash."""
+    supplier, asset, bank = (accounts[name] for name in ("PAYABLE", "NON_CURRENT_ASSET", "BANK"))
+    bill = _document(session, SupplierBill, supplier, [(asset, "300")], date=MARCH)
+    payment = _document(session, SupplierPayment, supplier, [(bank, "75")], date=MARCH)
+    _assign(session, payment, bill, "75", MARCH)
+    payment = _document(session, SupplierPayment, supplier, [(bank, "225")], date=JULY)
+    _assign(session, payment, bill, "225", JULY)
+
+    statement, flows = _flows(session, datetime(YEAR, 1, 2), JUNE)
+    assert flows["INVESTMENT"] == {"Non Current Assets": -75}
+    assert [item["amount"] for item in statement.non_cash] == [225]
+
+    statement, flows = _flows(session, datetime(YEAR, 7, 1), datetime(YEAR, 12, 30))
+    assert flows["INVESTMENT"] == {"Non Current Assets": -225}
+    assert not statement.non_cash
+
+    statement, flows = _flows(session, datetime(YEAR, 1, 2), datetime(YEAR, 12, 30))
+    assert flows == {
+        "OPERATING": {},
+        "INVESTMENT": {"Non Current Assets": -300},
+        "FINANCING": {},
+    }
+    assert not statement.non_cash
+    assert "without Cash" not in str(statement)
+
+
+def test_a_journal_entry_that_pays_from_the_bank(session, accounts):
+    """It is investing like a Supplier Payment; one that moves no cash settles nothing."""
+    supplier, asset, bank = (accounts[name] for name in ("PAYABLE", "NON_CURRENT_ASSET", "BANK"))
+    bill = _document(session, SupplierBill, supplier, [(asset, "300")], date=MARCH)
+    paid = _document(
+        session, JournalEntry, supplier, [(bank, "200")], date=JUNE, credited=False
+    )
+    _assign(session, paid, bill, "200", JUNE)
+    offset = _document(
+        session,
+        JournalEntry,
+        supplier,
+        [(accounts["CURRENT_LIABILITY"], "100")],
+        date=JUNE,
+        credited=False,
+    )
+    _assign(session, offset, bill, "100", JUNE)
+
+    statement, flows = _flows(session, datetime(YEAR, 1, 2), datetime(YEAR, 12, 30))
+    assert flows["INVESTMENT"] == {"Non Current Assets": -200}
+    assert flows["OPERATING"] == {"Payables": -100, "Current Liabilities": 100}
+    assert [item["amount"] for item in statement.non_cash] == [100]
+
+
+def test_part_payments_add_up_to_the_line(session, accounts):
+    """Three payments of a third each pay for the whole asset, to the last decimal."""
+    supplier, asset, bank = (accounts[name] for name in ("PAYABLE", "NON_CURRENT_ASSET", "BANK"))
+    bill = _document(
+        session,
+        SupplierBill,
+        supplier,
+        [(asset, "100"), (accounts["OVERHEAD_EXPENSE"], "200")],
+        date=MARCH,
+    )
+    for _ in range(3):
+        payment = _document(session, SupplierPayment, supplier, [(bank, "100")], date=JUNE)
+        _assign(session, payment, bill, "100", JUNE)
+
+    _, flows = _flows(session, datetime(YEAR, 1, 2), datetime(YEAR, 12, 30))
+    assert flows["INVESTMENT"] == {"Non Current Assets": -100}
+    assert flows["OPERATING"] == {"Net Profit": -200}
+
+
 def test_the_tax_on_an_asset_stays_in_operating(session, entity, accounts):
     """The payment covers both, so each gets its part of it."""
     tax = Tax(
