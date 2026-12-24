@@ -12,7 +12,7 @@ that are relevant to accounting.
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import event, orm, and_, inspect, select, insert, update
+from sqlalchemy import event, orm, and_, false, inspect, select, insert, update
 
 from python_accounting.models import (
     Base,
@@ -28,7 +28,13 @@ from python_accounting.models import (
     ReportingPeriod,
 )
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.exceptions import MissingEntityError
+from python_accounting.exceptions import (
+    CrossEntityWriteError,
+    MissingEntityError,
+    MissingSessionEntityError,
+)
+from python_accounting.database.session_overrides import check_write_isolation
+from python_accounting.models.ledger import check_writable_hashing
 from python_accounting.config import config
 
 
@@ -111,12 +117,26 @@ class EventListenersMixin:
             target = execute_state.statement.entity_description.get("type")
         else:
             target = execute_state.statement.column_descriptions[0]["type"]
-        if _filter_options(execute_state, "ignore_isolation") and target is not Entity:
-            session_entity_id = execute_state.session.entity.id
+        if _filter_options(execute_state, "ignore_isolation"):
+            entity = getattr(execute_state.session, "entity", None)
+            if entity is None and target is not Entity:
+                raise MissingSessionEntityError
+            if target is not Entity:
+                session_entity_id = entity.id
+            else:
+                # An Entity can be selected before the session has one, or once the session's
+                # own is detached, so that the application can choose it. Other models in the
+                # same statement are filtered all the same, and match nothing until then.
+                identity = None if entity is None else inspect(entity).identity
+                session_entity_id = identity[0] if identity else None
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
                     IsolatingMixin,
-                    lambda cls: cls.entity_id == session_entity_id,
+                    (
+                        (lambda cls: false())
+                        if session_entity_id is None
+                        else (lambda cls: cls.entity_id == session_entity_id)
+                    ),
                     include_aliases=True,
                 )
             )
@@ -135,6 +155,46 @@ class EventListenersMixin:
         return current is None or current.calendar_year != ReportingPeriod.date_year(
             datetime.today(), current
         )
+
+    def _check_write_isolation(self, _, __) -> None:
+        # Write-side isolation: an edit to another Entity's record
+        # must not flush just because the record was loaded while the
+        # session was bound to that Entity, or with ignore_isolation
+        # reads. New records are checked when they are added; this
+        # covers edits, and records whose entity_id was changed.
+        for model in list(self.new):
+            check_write_isolation(self, model)
+        for model in list(self.dirty) + list(self.deleted):
+            check_write_isolation(self, model, require_bound=True)
+            # Stealing a record by reassigning its entity_id into the
+            # session Entity is a write to the other Entity's books:
+            # compare against the value loaded from the database.
+            if (
+                isinstance(model, IsolatingMixin)
+                and model.id is not None
+                and not self.info.get("ignore_isolation")
+            ):
+                original = self._stored_entity_id(model)
+                if original is not None and original != self.entity.id:
+                    raise CrossEntityWriteError(self.entity.id, original)
+
+    def _stored_entity_id(self, model) -> int | None:
+        # The entity_id a record was stored with, if it has been changed since. An unchanged
+        # entity_id is the stored one, which check_write_isolation has already compared, so
+        # most edits need no query. A changed one comes from the attribute's history when it
+        # was loaded before the change, and only otherwise from the database.
+        history = inspect(model).attrs.entity_id.history
+        if not history.has_changes():
+            return None
+        if history.deleted and history.deleted[0] is not None:
+            return history.deleted[0]
+        table = model.__table__
+        with self.no_autoflush:
+            return self.execute(
+                select(table.c.entity_id)
+                .where(table.c.id == model.id)
+                .execution_options(ignore_isolation=True, include_deleted=True)
+            ).scalar()
 
     def _set_session_entity(self, object_) -> None:
         # An Entity added in a transaction that was rolled back is transient again, and its
@@ -158,6 +218,8 @@ class EventListenersMixin:
         # needs the new Reporting Period would be checked against the previous year, so it
         # is kept out of the session until the new period is there.
         hold_back = isinstance(object_, _PERIOD_RECORDS) and self._year_has_changed()
+        check_write_isolation(self, object_)
+
         if (
             not hold_back
             and self.entity.reporting_period is not None
@@ -227,6 +289,8 @@ class EventListenersMixin:
         ledgers = [model for model in self.new if isinstance(model, Ledger)]
         if not ledgers:
             return
+        # Normally refused before the flush already; this covers Ledgers added during it.
+        check_writable_hashing()
         connection = self.connection()
         for ledger in sorted(ledgers, key=lambda row: row.id):
             # The predecessor is read with a locking read (#56), so
@@ -262,6 +326,14 @@ class EventListenersMixin:
                         changed_by_id=self.user_id,
                     )
                 )
+
+    def _check_hashing_algorithm(self, _, __) -> None:
+        # New Ledger records are hashed after the flush (_set_ledger_hashes). A weak algorithm
+        # is refused here, before anything is written, rather than mid-flush (#70), and so are
+        # keyed hashes with a salt that protects nothing, such as the demonstration one (#82),
+        # however the settings were set.
+        if any(isinstance(model, Ledger) for model in self.new):
+            check_writable_hashing()
 
     def _lock_entities(self, _, __) -> None:
         # Numbering: a new Transaction is numbered from the highest number its Entity has used
@@ -334,7 +406,18 @@ def register_listeners(session_class) -> None:
     event.listen(
         session_class, "transient_to_pending", EventListenersMixin._set_object_index
     )
-    # The Entity locks come first: validation numbers new Transactions under them.
+    event.listen(
+        session_class, "detached_to_persistent", EventListenersMixin._set_session_entity
+    )
+    # Write isolation first: a cross-Entity write is refused before
+    # any hashing check, lock, validation or timestamp touches it.
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._check_write_isolation
+    )
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._check_hashing_algorithm
+    )
+    # The Entity locks come next: validation numbers new Transactions under them.
     event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)
     event.listen(session_class, "before_flush", EventListenersMixin._validate_model)
     event.listen(
