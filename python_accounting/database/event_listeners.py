@@ -27,7 +27,7 @@ from python_accounting.models import (
     ReportingPeriod,
 )
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.exceptions import MissingEntityError
+from python_accounting.exceptions import MissingEntityError, MissingSessionEntityError
 from python_accounting.models.ledger import check_writable_hashing
 from python_accounting.config import config
 
@@ -112,7 +112,10 @@ class EventListenersMixin:
         else:
             target = execute_state.statement.column_descriptions[0]["type"]
         if _filter_options(execute_state, "ignore_isolation") and target is not Entity:
-            session_entity_id = execute_state.session.entity.id
+            entity = execute_state.session.entity
+            if entity is None:
+                raise MissingSessionEntityError
+            session_entity_id = entity.id
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
                     IsolatingMixin,

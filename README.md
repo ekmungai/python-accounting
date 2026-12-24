@@ -36,11 +36,21 @@ You can use [pip](https://pip.pypa.io/en/stable/) to install. The library requir
 pip install python-accounting
 ```
 
-The MySQL and PostgreSQL drivers are installed with the library and are built from source, so a compiler and the client libraries of both databases are needed first. On Debian and Ubuntu:
+The database drivers are optional extras, so only the driver of the database you use is installed:
 
 ```bash
-apt-get install gcc pkg-config python3-dev libpq-dev default-libmysqlclient-dev
+pip install "python-accounting[postgres]"     # psycopg2
+pip install "python-accounting[mysql]"        # mysqlclient
 ```
+
+Both drivers are built from source, so a compiler and the client library of that database are needed first. On Debian and Ubuntu:
+
+```bash
+apt-get install gcc pkg-config python3-dev libpq-dev                  # PostgreSQL
+apt-get install gcc pkg-config python3-dev default-libmysqlclient-dev # MySQL / MariaDB
+```
+
+SQLite needs no extra.
 
 ## Usage
 Full documentation for the library can be found on [readthedocs](https://python-accounting.readthedocs.io/en/latest/).
@@ -78,6 +88,13 @@ entity.currency_id = currency.id # the Entity's reporting currency
 session.commit()
 ```
 The session stays open for the rest of this guide. In an application, close it when you're done, for example by using `with get_session(engine) as session:` around the work.
+
+A session belongs to one Entity. It takes the Entity of the first record added to it. When a later session starts with a query or a report, as a web request often does, say which Entity it is for:
+
+```python
+with get_session(engine, entity_id=entity.id) as request_session:
+    ... # queries and reports in request_session only see this Entity
+```
 
 The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
 
@@ -206,6 +223,7 @@ session.flush()
 cash_sale.line_items.add(cash_sale_line_item)
 session.add(cash_sale)
 cash_sale.post(session) # This posts the Transaction to the Ledger
+session.commit()
 
 ```
 Now the rest of the Transactions.
@@ -242,6 +260,7 @@ session.flush()
 client_invoice.line_items.add(client_invoice_line_item)
 session.add(client_invoice)
 client_invoice.post(session)
+session.commit()
 
 cash_purchase = CashPurchase(
     narration="Cash Purchase Transaction",
@@ -266,6 +285,7 @@ session.flush()
 cash_purchase.line_items.add(cash_purchase_line_item)
 session.add(cash_purchase)
 cash_purchase.post(session)
+session.commit()
 
 supplier_bill = SupplierBill(
     narration="Credit Purchase Transaction",
@@ -290,6 +310,7 @@ session.flush()
 supplier_bill.line_items.add(supplier_bill_line_item)
 session.add(supplier_bill)
 supplier_bill.post(session)
+session.commit()
 
 journal_entry = JournalEntry(
     narration="Journal Entry Transaction",
@@ -312,6 +333,7 @@ session.flush()
 journal_entry.line_items.add(journal_entry_line_item)
 session.add(journal_entry)
 journal_entry.post(session)
+session.commit()
 
 client_receipt = ClientReceipt(
     narration="Client Receipt Transaction",
@@ -335,6 +357,7 @@ session.flush()
 client_receipt.line_items.add(client_receipt_line_item)
 session.add(client_receipt)
 client_receipt.post(session)
+session.commit()
 ```
 We can assign the Receipt to partially clear the Invoice above:
 
@@ -751,7 +774,7 @@ FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
-Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.
+Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver of the `postgres` extra.
 
 ## Supported Databases
 

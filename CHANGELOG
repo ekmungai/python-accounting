@@ -2,6 +2,12 @@
 
 ### Breaking changes
 
+- The MySQL and PostgreSQL drivers are no longer installed with the
+  library (#37). They are the extras `mysql` (mysqlclient) and
+  `postgres` (psycopg2), so a plain `pip install python-accounting`
+  needs no compiler or database client libraries and uses SQLite.
+  Anyone using MySQL or PostgreSQL adds the extra when upgrading:
+  `pip install "python-accounting[postgres]"` or `[mysql]`.
 - `Transaction.post` refuses a Transaction that is already posted with
   `PostedTransactionError`. Posting one twice used to write its
   Ledgers again, which doubled its amount in every report and still
@@ -145,10 +151,21 @@
 - `python_accounting.utils.ledger_verification.backfill_previous_hash_id(session)`, which fills the stored predecessor link for rows written before the link was recorded. It changes no hash; see Upgrading.
 - `StatementOfChangesInEquity` in `python_accounting.reports`, the statement of changes in equity (IAS 1.106, ASC 505-10-50-2). Each equity and reconciliation account is listed with its opening balance, its movement in the period, and its closing balance, and the period's net profit goes into retained earnings. A statement starting after the start of the Reporting Period opens with the profit earned before its start date as profit brought forward (`PROFIT_BROUGHT_FORWARD` in `result_amounts`), so the closing balance ties to Total Equity on the balance sheet for any start date.
 - Current and non-current subtotals on the balance sheet (IAS 1.60), printed and in `result_amounts` as `CURRENT_ASSETS`, `NON_CURRENT_ASSETS`, `CURRENT_LIABILITIES`, and `NON_CURRENT_LIABILITIES`. Which account types fall in each group is configuration under `reports.balance_sheet.classification` in `config.toml`; by default `CONTROL` (tax) accounts are current liabilities.
+- `get_session` takes an `entity_id`, for a session whose first step is
+  a query or a report. Without an Entity, such a session now raises
+  `MissingSessionEntityError`, which says how to set one, instead of a
+  bare `AttributeError`. The new error is both a `MissingEntityError`
+  and an `AttributeError`, so code that catches either still works.
 - A Foreign Currencies example in the docs (#66) follows a EUR invoice for a USD Entity through its rate, a month-end retranslation and its reversal, and settlement at another rate. A test runs the example and checks every figure it prints.
 
 ### Fixes
 
+- The README's Usage example runs again: it commits after posting each
+  Transaction, as the library no longer commits, so the Assignment no
+  longer finds them unposted. A test runs the example and checks its
+  figures and reports (#97). The bulk assignment example in the docs
+  had the same fault and is fixed too; a test runs the docs examples
+  that post.
 - A Transaction, Line Item, Assignment or Balance can be the first
   record added in a new year. A Transaction used to fail with
   `MissingReportingPeriodError`, because it was validated before the
@@ -252,6 +269,7 @@
 
 ### Upgrading
 
+- MySQL and PostgreSQL users: install the driver's extra, `pip install "python-accounting[postgres]"` or `pip install "python-accounting[mysql]"` (`poetry add "python-accounting[postgres]"` with Poetry). Without it, creating the engine fails with SQLAlchemy's error that the driver module can't be found (#37).
 - Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
 - `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
 - `amount_precision`: the default is now 19 digits. `create_all` does not alter existing tables, so tables created with the old 13-digit default keep 13-digit columns until you widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself; the README's Configuration section has the SQL.
