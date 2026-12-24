@@ -19,11 +19,11 @@ It works on databases created by version 2.0.0 or later.
 """
 from dataclasses import dataclass
 
-from sqlalchemy import DateTime, Numeric, UniqueConstraint, inspect, text
+from sqlalchemy import DateTime, Numeric, UniqueConstraint, inspect, select, text
 from sqlalchemy.dialects.postgresql import CreateEnumType
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable
 
-from python_accounting.models import Base
+from python_accounting.models import Base, Ledger
 from python_accounting.utils.ledger_verification import backfill_previous_hash_id
 
 # What the existing rows get in a column that cannot be empty and has no default: they were
@@ -268,8 +268,9 @@ def upgrade(session) -> list:
 
     Back up the database first, and run it while nothing else uses the tables. It does not
     commit: on PostgreSQL the changes are undone if the session is rolled back. MySQL and
-    MariaDB commit each change to a table by themselves; if the upgrade stops halfway there,
-    run it again for the rest.
+    MariaDB commit each change to a table by themselves, and SQLite keeps some of them
+    after a rollback; if the upgrade stops halfway there, or is rolled back, run it again
+    for the rest.
 
     No Ledger hash changes. Existing amounts are taken to be in the Entity's reporting
     Currency, as there were no exchange rates before.
@@ -289,7 +290,27 @@ def upgrade(session) -> list:
         for statement in change.statements:
             # As text, a colon would mark a parameter.
             connection.execute(text(statement.replace(":", "\\:")))
-    # Runs whether or not the column is new, for an upgrade that stopped before it.
-    if changes:
+    # Whether or not anything changed: an earlier upgrade may have stopped, or been rolled
+    # back, after MySQL had committed the new column.
+    if _links_missing(connection):
         backfill_previous_hash_id(session)
     return changes
+
+
+def _links_missing(connection) -> bool:
+    """Whether a Ledger that is not the first of its Entity lacks the link to the one before."""
+    ledger, earlier = Ledger.__table__, Ledger.__table__.alias()
+    return (
+        connection.execute(
+            select(ledger.c.id)
+            .where(ledger.c.previous_hash_id.is_(None))
+            .where(
+                select(earlier.c.id)
+                .where(earlier.c.entity_id == ledger.c.entity_id)
+                .where(earlier.c.id < ledger.c.id)
+                .exists()
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
