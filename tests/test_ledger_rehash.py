@@ -219,6 +219,7 @@ def test_erase_after_rehash_to_legacy(monkeypatch, session, documents):
     victim = session.get(Ledger, documents[0].ledgers[-1].id, ignore_isolation=True)
     victim_id = victim.id
 
+    session.entity = session.get(Entity, victim.entity_id)
     assert session.erase(victim) is True
     session.commit()
 
@@ -254,6 +255,7 @@ def test_erase_relinks_a_link_from_another_entity(session, documents):
     )
     session.commit()
 
+    session.entity = session.get(Entity, victim.entity_id)
     assert session.erase(victim) is True
     session.commit()
 

@@ -73,7 +73,7 @@ jobs:
       run: |
         pipx install poetry==2.5.2
         pipx inject poetry poetry-plugin-export
-        poetry export -f requirements.txt --output requirements.txt --without-hashes --all-groups
+        poetry export -f requirements.txt --output requirements.txt --without-hashes --all-groups --all-extras
         pip install pip-audit
         pip-audit -r requirements.txt
 
@@ -125,7 +125,7 @@ jobs:
     - name: Install dependencies
       run: |
         pipx install poetry==2.5.2
-        poetry install
+        poetry install --extras mysql
     - name: Test with pytest
       run: |
         poetry run pytest -v
@@ -159,7 +159,7 @@ jobs:
     - name: Install dependencies
       run: |
         pipx install poetry==2.5.2
-        poetry install
+        poetry install --extras postgres
     - name: Test with pytest
       run: |
         poetry run pytest -v
