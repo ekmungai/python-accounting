@@ -10,7 +10,7 @@ Represents a Contra Entry Transaction.
 
 """
 from typing import Any
-from python_accounting.models import Transaction
+from python_accounting.models import Account, Transaction
 from python_accounting.mixins.trading import TradingMixin
 
 
@@ -22,18 +22,12 @@ class ContraEntry(TradingMixin, Transaction):  # pylint: disable=too-many-ancest
         "polymorphic_identity": Transaction.TransactionType.CONTRA_ENTRY,
     }
 
+    line_item_types = [Account.AccountType.BANK]
+    main_account_types = [Account.AccountType.BANK]
+    account_type_map = {"ContraEntry": Account.AccountType.BANK}
+    no_tax = True
+
     def __init__(self, **kw: Any) -> None:
-        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
-            Account,
-        )
-
-        self.line_item_types: list = [Account.AccountType.BANK]
-        self.main_account_types: list = [Account.AccountType.BANK]
-        self.account_type_map: dict = {
-            "ContraEntry": Account.AccountType.BANK,
-        }
-
         self.credited = False
         self.transaction_type = Transaction.TransactionType.CONTRA_ENTRY
-        self.no_tax = True
         super().__init__(**kw)

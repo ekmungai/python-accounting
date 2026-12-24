@@ -60,11 +60,16 @@ def test_entity_isolation(session, entity):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            User(name="Test User 1", email="one@microbooks.io", entity_id=entity.id),
-            User(name="Test User 2", email="two@microbooks.io", entity_id=entity2.id),
-        ]
+    # Write isolation: each Entity's User is added while the session
+    # is bound to that Entity.
+    session.entity = entity
+    session.add(
+        User(name="Test User 1", email="one@microbooks.io", entity_id=entity.id)
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        User(name="Test User 2", email="two@microbooks.io", entity_id=entity2.id)
     )
     session.commit()
 
@@ -115,6 +120,8 @@ def test_entity_recycling(session, entity):
 
     entity_id = entity2.id
 
+    # Deleting another Entity is cross-Entity administration.
+    session.info["ignore_isolation"] = True
     session.delete(entity2)
 
     entity2 = session.get(Entity, entity_id)
