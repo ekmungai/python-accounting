@@ -34,4 +34,6 @@ year_end.close(session, "Final figures")
 session.commit()
 ```
 
+While a year is being closed, nothing else is posted to it: a posting another session has under way is waited for and included, and a later one waits and is then refused. Where the database's isolation level is REPEATABLE READ, as is MySQL's default, commit or roll back before calling `close`, so that the balances are read after that wait.
+
 Close years in order. If the new year already has opening Balances that were entered by hand, delete them first, as they would count twice.
