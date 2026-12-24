@@ -557,21 +557,55 @@ class MixedAssignmentError(AccountingExeption):
 
 class UnverifiedLedgersError(AccountingExeption):
     """
-    Some Ledger records fail verification under the hash chain they are said to be hashed
-    with, so re-hashing them would approve whatever changed them.
+    Some Ledger records fail verification under the hashing settings they are said to be
+    hashed with, so re-hashing them would approve whatever changed them.
 
     Args:
         ledger_ids (list): The ids of the Ledger records that fail verification.
         chain (str): The chain they were checked under.
+        algorithm (str): The algorithm they were checked under, if named.
+        keyed (bool): Whether they were checked as keyed hashes.
     """
 
-    def __init__(self, ledger_ids: list, chain: str, shown: int = 20) -> None:
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        ledger_ids: list,
+        chain: str,
+        shown: int = 20,
+        algorithm: str = None,
+        *,
+        keyed: bool = False,
+    ) -> None:
         self.ledger_ids = ledger_ids
         listed = ", ".join(str(ledger_id) for ledger_id in ledger_ids[:shown])
         more = f" and {len(ledger_ids) - shown} more" if len(ledger_ids) > shown else ""
+        under = f"the '{chain}' chain" + (f" with '{algorithm}'" if algorithm else "")
+        under += ", keyed" if keyed else ""
         self.message = (
-            f"{len(ledger_ids)} Ledger records fail verification under the '{chain}' chain"
+            f"{len(ledger_ids)} Ledger records fail verification under {under}"
             f" (ids {listed}{more}). Nothing was re-hashed."
+        )
+        super().__init__()
+
+
+class WeakHashingAlgorithmError(AccountingExeption):
+    """
+    New Ledger hashes cannot be written with a weak hashing algorithm, such as 'md5' or
+    'sha1' (#70). Records hashed with one can still be verified, and re-hashed to a strong
+    one with `rehash_ledgers`.
+
+    Args:
+        algorithm (str): The algorithm refused.
+        allowed (tuple): The algorithms new hashes may be written with.
+    """
+
+    def __init__(self, algorithm: str, allowed: tuple) -> None:
+        self.algorithm = algorithm
+        self.message = (
+            f"New Ledger hashes cannot be written with '{algorithm}'. Use one of "
+            f"{', '.join(allowed)}, re-hashing existing records with rehash_ledgers(session, "
+            f"from_hashing={{'algorithm': '{algorithm}'}}, to_hashing={{'algorithm': "
+            f"'sha256'}}) first."
         )
         super().__init__()
 
@@ -806,5 +840,41 @@ class UnreportedAccountTypeError(AccountingExeption):
             f"{', '.join(account_types)} Accounts have a balance the report would leave out. "
             f"Add the type to the account_types of a section under {sections} in the "
             "configuration."
+        )
+        super().__init__()
+
+
+class CrossEntityWriteError(AccountingExeption):
+    """
+    A session bound to one Entity tried to write another Entity's record.
+
+    Entity isolation confined queries, but adding, editing, deleting,
+    restoring, destroying or erasing a record of a different Entity
+    than the session's was accepted. Such writes are refused; switch
+    the session to that Entity first, or set ignore_isolation on the
+    session for deliberate cross-Entity administration.
+
+    Args:
+        session_entity_id (int): The id of the session's Entity.
+        record_entity_id (int): The id of the Entity the record belongs to.
+    """
+
+    def __init__(self, session_entity_id, record_entity_id) -> None:
+        bound = (
+            f"bound to Entity {session_entity_id}"
+            if session_entity_id is not None
+            else "not bound to an Entity"
+        )
+        switch = (
+            "Switch the session Entity first"
+            if session_entity_id is not None
+            else "Open the session with get_session(engine, entity_id=...) or set "
+            "session.entity first"
+        )
+        self.message = (
+            f"Session is {bound} and cannot write a record of Entity "
+            f"{record_entity_id}. {switch}, or "
+            "set ignore_isolation for deliberate cross-Entity "
+            "administration."
         )
         super().__init__()

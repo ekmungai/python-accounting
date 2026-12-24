@@ -176,23 +176,28 @@ def test_account_isolation(session, entity, currency):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Account(
-                name="test account one",
-                account_type=Account.AccountType.BANK,
-                currency_id=currency.id,
-                entity_id=entity.id,
-            ),
-            Account(
-                name="test account two",
-                account_type=Account.AccountType.RECEIVABLE,
-                currency_id=currency.id,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Account(
+            name="test account one",
+            account_type=Account.AccountType.BANK,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        Account(
+            name="test account two",
+            account_type=Account.AccountType.RECEIVABLE,
+            currency_id=currency.id,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     accounts = session.scalars(select(Account)).all()
 

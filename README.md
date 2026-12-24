@@ -14,9 +14,13 @@ Categorization, Transaction assignment, Opening Balances and Taxation. Each Ledg
 fields and the hash of the Ledger before it. By default (`chain = "legacy"`) that is the record whose id is
 one less; with the opt-in `chain = "entity"` under `[hashing]` it is the previous Ledger of the same Entity,
 whose id each Ledger also records. The chain is a detection mechanism, not a write barrier: a change made
-directly in the database is possible, and it is only reported when a check is run explicitly. Someone who
-knows the salt can recompute a changed row's hash, which its successor then reports, but not when the row is
-its chain's last, so set your own salt rather than the demonstration value in `config.toml`. Run
+directly in the database is possible, and it is only reported when a check is run explicitly. Unless the
+hashes are keyed, the salt only starts the chain, so someone who can write to the database can change a row
+and recompute the hashes after it without knowing the salt; the chain catches changes that were not
+recomputed, not a determined rewrite. With `keyed = true` under `[hashing]` every hash is an HMAC keyed
+with the salt, so recomputing any hash needs the salt, which the database does not hold. Set your own salt
+rather than the demonstration value in `config.toml` all the same, so the first record of each chain cannot
+be forged either. See Configuration below for what the hashes do and do not prove. Run
 `verify_ledger(session)` from `python_accounting.utils.ledger_verification` after a restore, before a close, or on a schedule — never on
 every read or commit. It returns one mismatch per bad Ledger, naming the Ledger id, the Entity, and the
 expected versus stored hash, and flags NULL hashes and broken predecessor links; an empty list means the
@@ -38,11 +42,21 @@ You can use [pip](https://pip.pypa.io/en/stable/) to install. The library requir
 pip install python-accounting
 ```
 
-The MySQL and PostgreSQL drivers are installed with the library and are built from source, so a compiler and the client libraries of both databases are needed first. On Debian and Ubuntu:
+The database drivers are optional extras, so only the driver of the database you use is installed:
 
 ```bash
-apt-get install gcc pkg-config python3-dev libpq-dev default-libmysqlclient-dev
+pip install "python-accounting[postgres]"     # psycopg2
+pip install "python-accounting[mysql]"        # mysqlclient
 ```
+
+Both drivers are built from source, so a compiler and the client library of that database are needed first. On Debian and Ubuntu:
+
+```bash
+apt-get install gcc pkg-config python3-dev libpq-dev                  # PostgreSQL
+apt-get install gcc pkg-config python3-dev default-libmysqlclient-dev # MySQL / MariaDB
+```
+
+SQLite needs no extra.
 
 ## Usage
 Full documentation for the library can be found on [readthedocs](https://python-accounting.readthedocs.io/en/latest/).
@@ -84,13 +98,15 @@ The session stays open for the rest of this guide. In an application, close it w
 A session belongs to one Entity. It takes the Entity of the first record added to it. When a later session starts with a query or a report, as a web request often does, say which Entity it is for:
 
 ```python
-with get_session(engine, entity_id=entity.id) as session:
-    ... # queries and reports only see this Entity
+with get_session(engine, entity_id=entity.id) as request_session:
+    ... # queries and reports in request_session only see this Entity
 ```
 
 The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
 
-An Entity reports in one currency unless `multi_currency` is set on it. While it is not set, creating an Account in a currency other than the reporting currency is refused, and the reports refuse to add accounts in different currencies together. There is no conversion: amounts in another currency belong to an Entity that reports in that currency, or to a multi-currency Entity whose reports still refuse mixed sums.
+**Entity isolation is a convenience for trusted code, not a security boundary.** A session is bound to one Entity, and its queries are confined to that Entity's records, so ordinary application code does not mix two Entities' books by accident. It does not stop code that sets out to cross the line: `ignore_isolation` is available to any caller, statements on a table such as `update(Account.__table__)` are not filtered, and a plain SQLAlchemy Session bypasses the library's isolation, validation and Ledger hashing altogether. If untrusted code or tenants must be kept apart, enforce that outside the library, for example with separate databases or database-level permissions, and treat anyone who can write to the database as able to change the books.
+
+An Entity reports in one currency, its reporting currency. With `multi_currency` set it can also hold Accounts in other currencies: amounts are converted to the reporting currency at the Exchange Rate in force, every Ledger row keeps both amounts, and the reports add the converted amounts, so they add like with like. See Foreign currencies below. While `multi_currency` is not set, creating an Account in a currency other than the reporting currency is refused. An Entity with no reporting currency set converts nothing, and its reports refuse to add accounts in different currencies together.
 
 Next we'll setup the chart of Accounts.
 
@@ -215,6 +231,7 @@ session.flush()
 cash_sale.line_items.add(cash_sale_line_item)
 session.add(cash_sale)
 cash_sale.post(session) # This posts the Transaction to the Ledger
+session.commit()
 
 ```
 Now the rest of the Transactions.
@@ -251,6 +268,7 @@ session.flush()
 client_invoice.line_items.add(client_invoice_line_item)
 session.add(client_invoice)
 client_invoice.post(session)
+session.commit()
 
 cash_purchase = CashPurchase(
     narration="Cash Purchase Transaction",
@@ -275,6 +293,7 @@ session.flush()
 cash_purchase.line_items.add(cash_purchase_line_item)
 session.add(cash_purchase)
 cash_purchase.post(session)
+session.commit()
 
 supplier_bill = SupplierBill(
     narration="Credit Purchase Transaction",
@@ -299,6 +318,7 @@ session.flush()
 supplier_bill.line_items.add(supplier_bill_line_item)
 session.add(supplier_bill)
 supplier_bill.post(session)
+session.commit()
 
 journal_entry = JournalEntry(
     narration="Journal Entry Transaction",
@@ -321,6 +341,7 @@ session.flush()
 journal_entry.line_items.add(journal_entry_line_item)
 session.add(journal_entry)
 journal_entry.post(session)
+session.commit()
 
 client_receipt = ClientReceipt(
     narration="Client Receipt Transaction",
@@ -344,6 +365,7 @@ session.flush()
 client_receipt.line_items.add(client_receipt_line_item)
 session.add(client_receipt)
 client_receipt.post(session)
+session.commit()
 ```
 We can assign the Receipt to partially clear the Invoice above:
 
@@ -522,6 +544,81 @@ Investing and Financing without Cash
     Non Current Asset / Payable      100.0000 (asset purchase, not paid yet)
 ```
 
+### Foreign currencies
+
+An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
+
+A rate is the number of reporting currency units that one unit of the foreign currency is worth. The amount in the reporting currency is the foreign amount times the rate. Rates keep 10 decimal places.
+
+```python
+from decimal import Decimal
+from python_accounting.models import Currency, ExchangeRate
+
+eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
+session.add(eur)
+session.flush()
+
+# 1 EUR = 1.08 USD from 1 January, until a later rate starts
+session.add(
+    ExchangeRate(
+        currency_id=eur.id,
+        rate=Decimal("1.08"),
+        valid_from=datetime(2024, 1, 1),
+        valid_to=None,
+        entity_id=entity.id,
+    )
+)
+session.commit()
+```
+
+- **One rate per currency at a time.** Two rates for the same currency can't be in force on the same date: close the old one with `valid_to` first. A rate for the reporting currency is refused, because it is always 1.
+- **The rate is fixed at posting.** A Transaction's currency is its main Account's currency. When the Transaction is posted, it takes the rate in force on its date, unless `exchange_rate` was set on it. It keeps a copy of that rate, so later changes to the rate table don't change it. With no rate in force, posting raises `MissingExchangeRateError`.
+- **Allowed Accounts.** A Transaction's Line Item and tax Accounts must be in its currency or in the reporting currency. Otherwise `TransactionCurrencyError` is raised.
+- **What each Ledger row keeps.** Each row keeps its amount in the Transaction's currency, the rate, and `local_amount`, the amount in the reporting currency rounded to 4 places. The hash of a converted row covers its rate and `local_amount`.
+- **Opening Balances.** They work the same way. A foreign Balance takes the rate in force on its date unless `exchange_rate` is set. A monetary Balance carried forward should carry the closing rate of the previous period.
+- **Account balances.** `opening_balance`, `balance_movement`, `closing_balance` and `statement` give an Account's balance in its own currency by default. With `local=True` they give it in the reporting currency.
+- **Reports.** The financial statements and the ageing schedule add amounts in the reporting currency. An Entity with no reporting currency converts nothing and works as before.
+- **Exchange differences on settlement.** When an Assignment clears a foreign invoice, bill or Balance with a payment at a different rate, the library posts the difference for you (IAS 21.28 and ASC 830-20-35-1).
+  - It is posted when the Assignment is saved, as a Journal Entry in the reporting currency dated on the Assignment date. `assignment.exchange_difference_id` links it. The date must be in an open Reporting Period and not at its exact start, otherwise the Assignment is refused with `ExchangeDifferenceDateError`.
+  - Each side is valued at its own rate, except on the Assignment that uses up the invoice or the payment: it takes what is left of that side's posted amount in the reporting currency. Once both are used up, the control Account is cleared in the reporting currency to the last decimal place.
+  - The Journal Entry moves the difference between the control Account and the Entity's `exchange_differences_account_id`, which must be a Non Operating Revenue Account in the reporting currency. A credit balance on it is a gain, a debit balance a loss.
+  - An Assignment whose difference has been posted can be neither changed nor deleted.
+- **Closing-rate retranslation.** At a reporting date, `Retranslation` brings foreign currency monetary Accounts to their balance in their own currency times the closing rate (IAS 21.23 and 21.28, ASC 830-20-35-2).
+  - The closing rate is the Exchange Rate in force on the date, unless one is given. Non-monetary Accounts stay at their historical rate.
+  - Monetary Accounts are those whose type is in `[accounts.monetary]` in config.toml (Bank, Receivable, Payable, Control and the liabilities by default). An Account's `monetary` setting overrides its type.
+  - Building a `Retranslation` writes nothing, so its `lines` can be reviewed first. `post` posts each difference as a Journal Entry in the reporting currency against the exchange differences Account, at the end of the reporting date.
+  - Each difference is reversed at the start of the next day, so a later settlement doesn't count it again. At the last day of a Reporting Period nothing is reversed, because the next period's opening Balances carry the closing rate.
+  - After a retranslation on the last day of a Reporting Period, assign next period's receipts and payments to the opening Balance carried forward at the closing rate, not to the previous period's Transaction. The Transaction is still at its own rate, so clearing it would count the retranslated difference a second time.
+- **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
+
+```python
+entity.exchange_differences_account_id = exchange_differences.id
+session.commit()
+
+# A EUR 100 invoice at 1.10 received at 1.20: the Assignment posts a USD 10 gain.
+session.add(
+    Assignment(
+        assignment_date=datetime.now(),
+        transaction_id=receipt.id,
+        assigned_id=invoice.id,
+        assigned_type=invoice.__class__.__name__,
+        amount=100,
+        entity_id=entity.id,
+    )
+)
+session.commit()
+```
+
+```python
+from python_accounting.utils.retranslation import Retranslation
+
+retranslation = Retranslation(session, datetime(2024, 3, 31))
+for line in retranslation.lines:
+    print(line.account.name, line.balance, line.closing_rate, line.local_balance, line.difference)
+retranslation.post(session)
+session.commit()
+```
+
 ### Corrections and closed periods
 
 A posted Transaction cannot be edited or deleted, nor can the Line Items, Tax rate or Account type behind it. Correct it by reversing it and posting the right one:
@@ -602,81 +699,6 @@ session.commit()
 
 Each line is rounded, then the tax on it, and the lines' taxes add up to the tax total. Amounts in the reporting currency are rounded to its own places. It applies to Transactions posted from then on: those already posted keep their amounts. On an existing database, set it when no foreign currency invoice is partly paid, as the last cent of such an invoice would be worked out with the new rounding.
 
-### Foreign currencies
-
-An Entity with a reporting currency (`currency_id`) and `multi_currency` set can hold Accounts in other currencies. Every amount is also kept in the reporting currency, so reports add like with like. Exchange rates are stored per Entity and are never fetched from anywhere: you enter them.
-
-A rate is the number of reporting currency units that one unit of the foreign currency is worth. The amount in the reporting currency is the foreign amount times the rate. Rates keep 10 decimal places.
-
-```python
-from decimal import Decimal
-from python_accounting.models import Currency, ExchangeRate
-
-eur = Currency(name="Euros", code="EUR", entity_id=entity.id)
-session.add(eur)
-session.flush()
-
-# 1 EUR = 1.08 USD from 1 January, until a later rate starts
-session.add(
-    ExchangeRate(
-        currency_id=eur.id,
-        rate=Decimal("1.08"),
-        valid_from=datetime(2024, 1, 1),
-        valid_to=None,
-        entity_id=entity.id,
-    )
-)
-session.commit()
-```
-
-- **One rate per currency at a time.** Two rates for the same currency can't be in force on the same date: close the old one with `valid_to` first. A rate for the reporting currency is refused, because it is always 1.
-- **The rate is fixed at posting.** A Transaction's currency is its main Account's currency. When the Transaction is posted, it takes the rate in force on its date, unless `exchange_rate` was set on it. It keeps a copy of that rate, so later changes to the rate table don't change it. With no rate in force, posting raises `MissingExchangeRateError`.
-- **Allowed Accounts.** A Transaction's Line Item and tax Accounts must be in its currency or in the reporting currency. Otherwise `TransactionCurrencyError` is raised.
-- **What each Ledger row keeps.** Each row keeps its amount in the Transaction's currency, the rate, and `local_amount`, the amount in the reporting currency rounded to 4 places. The hash of a converted row covers its rate and `local_amount`.
-- **Opening Balances.** They work the same way. A foreign Balance takes the rate in force on its date unless `exchange_rate` is set. A monetary Balance carried forward should carry the closing rate of the previous period.
-- **Account balances.** `opening_balance`, `balance_movement`, `closing_balance` and `statement` give an Account's balance in its own currency by default. With `local=True` they give it in the reporting currency.
-- **Reports.** The financial statements and the ageing schedule add amounts in the reporting currency. An Entity with no reporting currency converts nothing and works as before.
-- **Exchange differences on settlement.** When an Assignment clears a foreign invoice, bill or Balance with a payment at a different rate, the library posts the difference for you (IAS 21.28 and ASC 830-20-35-1).
-  - It is posted when the Assignment is saved, as a Journal Entry in the reporting currency dated on the Assignment date. `assignment.exchange_difference_id` links it. The date must be in an open Reporting Period and not at its exact start, otherwise the Assignment is refused with `ExchangeDifferenceDateError`.
-  - Each side is valued at its own rate, except on the Assignment that uses up the invoice or the payment: it takes what is left of that side's posted amount in the reporting currency. Once both are used up, the control Account is cleared in the reporting currency to the last decimal place.
-  - The Journal Entry moves the difference between the control Account and the Entity's `exchange_differences_account_id`, which must be a Non Operating Revenue Account in the reporting currency. A credit balance on it is a gain, a debit balance a loss.
-  - An Assignment whose difference has been posted can be neither changed nor deleted.
-- **Closing-rate retranslation.** At a reporting date, `Retranslation` brings foreign currency monetary Accounts to their balance in their own currency times the closing rate (IAS 21.23 and 21.28, ASC 830-20-35-2).
-  - The closing rate is the Exchange Rate in force on the date, unless one is given. Non-monetary Accounts stay at their historical rate.
-  - Monetary Accounts are those whose type is in `[accounts.monetary]` in config.toml (Bank, Receivable, Payable, Control and the liabilities by default). An Account's `monetary` setting overrides its type.
-  - Building a `Retranslation` writes nothing, so its `lines` can be reviewed first. `post` posts each difference as a Journal Entry in the reporting currency against the exchange differences Account, at the end of the reporting date.
-  - Each difference is reversed at the start of the next day, so a later settlement doesn't count it again. At the last day of a Reporting Period nothing is reversed, because the next period's opening Balances carry the closing rate.
-  - After a retranslation on the last day of a Reporting Period, assign next period's receipts and payments to the opening Balance carried forward at the closing rate, not to the previous period's Transaction. The Transaction is still at its own rate, so clearing it would count the retranslated difference a second time.
-- **Journal Entries in the reporting currency.** A Journal Entry given `currency_id` equal to the Entity's reporting currency changes only the reporting currency balance of its main Account, which may be in any currency. Its Line Items must be on Accounts in the reporting currency. Exchange differences are posted this way. Transactions in a currency other than their Account's can be neither assigned nor cleared.
-
-```python
-entity.exchange_differences_account_id = exchange_differences.id
-session.commit()
-
-# A EUR 100 invoice at 1.10 received at 1.20: the Assignment posts a USD 10 gain.
-session.add(
-    Assignment(
-        assignment_date=datetime.now(),
-        transaction_id=receipt.id,
-        assigned_id=invoice.id,
-        assigned_type=invoice.__class__.__name__,
-        amount=100,
-        entity_id=entity.id,
-    )
-)
-session.commit()
-```
-
-```python
-from python_accounting.utils.retranslation import Retranslation
-
-retranslation = Retranslation(session, datetime(2024, 3, 31))
-for line in retranslation.lines:
-    print(line.account.name, line.balance, line.closing_rate, line.local_balance, line.difference)
-retranslation.post(session)
-session.commit()
-```
-
 ## Configuration
 
 The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/python_accounting/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
@@ -689,7 +711,9 @@ import os
 from python_accounting.config import config
 
 config.configure_database("postgresql+psycopg2://example-user:example-password@example.invalid/accounting")
-config.configure_hashing(salt=os.environ["PYTHON_ACCOUNTING_HASH_SALT"], chain="entity")
+config.configure_hashing(
+    salt=os.environ["PYTHON_ACCOUNTING_HASH_SALT"], chain="entity", keyed=True
+)
 config.configure_dates(long="%d %B %Y")
 
 from python_accounting.models import Entity  # import models and reports after configuring
@@ -697,7 +721,9 @@ from python_accounting.models import Entity  # import models and reports after c
 
 The default salt is a demonstration value. Every deployment is expected to set its own before posting any Transactions: generate it rather than inventing a guessable phrase, for example with `secrets.token_hex(32)` from the standard library, and keep it with the rest of the deployment's secrets, as the example does by reading it from the environment.
 
-The salt only starts the hash chain. With `chain="entity"` it enters the hash of each Entity's first Ledger record; with `"legacy"` it also enters that of any record whose id doesn't follow a Ledger record's. Every other hash is built from the stored hash of the record before it. The hashes therefore show a record that was changed without recomputing them, but someone who can write to the database can change a record and recompute the hashes after it without knowing the salt. They are a check on the data, not a protection of it: protect the database itself.
+Unless the hashes are keyed, the salt only starts the hash chain. With `chain="entity"` it enters the hash of each Entity's first Ledger record; with `"legacy"` it also enters that of any record whose id doesn't follow a Ledger record's. Every other hash is built from the stored hash of the record before it. Those hashes show a record that was changed without recomputing them, but someone who can write to the database can change a record and recompute the hashes after it without knowing the salt.
+
+With `keyed=True` (`keyed = true` under `[hashing]`), every hash is an HMAC keyed with the salt (#82), so recomputing any hash needs the salt, which the database doesn't hold: a change to what a record's hash covers (its date, entry type, amount, rate, Accounts, Transaction and the hash before it) fails verification however the hashes are recomputed, unless the salt is known. The hashes don't show whether a record is still there, though. A Ledger record marked deleted in the database, or an Entity's newest records removed from it, still pass `verify_ledger`; only the `is_secure` of the Transaction they belonged to fails. Keyed hashes need a salt of the deployment's own: the demonstration salt is refused with them. They are off by default so existing databases keep verifying; records verify only under the setting they were hashed with, so key existing records with `rehash_ledgers` (below). Keyed or not, the hashes show changes; they don't prevent them, so protect the database and the salt.
 
 `chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting. With `entity`, posting locks the Entity's row until the session commits or rolls back, so sessions posting for the same Entity at once take turns, and each Ledger record links to the one before it. On MySQL and MariaDB the lock is taken before the first record of the Entity is inserted, not just before posting, so other sessions writing records of that Entity also wait until the session ends. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error instead; roll back and post again. Whatever the chain, recording a new Transaction also locks its Entity until the session ends, so two sessions can't give Transactions the same number. The number follows the highest one in use for its prefix and Reporting Period, such as `JN01/0007`, so numbers given by hand don't clash with later ones (#58).
 
@@ -708,14 +734,65 @@ from python_accounting.config import config
 from python_accounting.utils.ledger_rehash import rehash_ledgers
 
 rehashed = rehash_ledgers(session, from_chain="legacy", to_chain="entity")
-# Change only the chain: configure_hashing resets any salt or algorithm it isn't given.
+# Change only the chain: configure_hashing resets any setting it isn't given.
 config.configure_hashing(
-    salt=config.hashing["salt"], algorithm=config.hashing["algorithm"], chain="entity"
+    salt=config.hashing["salt"],
+    algorithm=config.hashing["algorithm"],
+    chain="entity",
+    keyed=config.hashing["keyed"],
 )
 session.commit()
 ```
 
-Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
+Then set `chain = "entity"` under `[hashing]` in config.toml, leaving the other settings as they are.
+
+New hashes are written only with a strong algorithm: `sha256` (the default), `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s` (#70). Any other algorithm hashlib names, such as `md5` or `sha1`, can still be configured so that existing records verify, but posting, erasing a Ledger record or re-hashing to it raises `WeakHashingAlgorithmError` before anything is written. An algorithm hashlib doesn't know fails when it is configured. To leave a weak algorithm, re-hash the records with `rehash_ledgers`, which takes the old and new settings as `from_hashing` and `to_hashing`. Each holds any of `salt`, `algorithm`, `chain` and `keyed`, and the configured ones fill in the rest. The same call changes the salt:
+
+```python
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+# The records are hashed with md5, which is still configured.
+rehashed = rehash_ledgers(
+    session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"}
+)
+# Change only the algorithm: configure_hashing resets any setting it isn't given.
+config.configure_hashing(
+    salt=config.hashing["salt"],
+    algorithm="sha256",
+    chain=config.hashing["chain"],
+    keyed=config.hashing["keyed"],
+)
+session.commit()
+```
+
+Then set `algorithm = "sha256"` under `[hashing]` in config.toml.
+
+To key the records of an existing database, re-hash them with `"keyed": True`, giving the deployment's own salt at the same time if they were hashed with the demonstration one:
+
+```python
+import os
+
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+salt = os.environ["PYTHON_ACCOUNTING_HASH_SALT"]
+rehashed = rehash_ledgers(session, to_hashing={"salt": salt, "keyed": True})
+config.configure_hashing(
+    salt=salt,
+    algorithm=config.hashing["algorithm"],
+    chain=config.hashing["chain"],
+    keyed=True,
+)
+session.commit()
+```
+
+Then make the setting last. If the salt stays out of config.toml, as when it comes from the environment, leave `keyed = false` and the demonstration salt in the file, and configure the salt with `keyed=True` in code before posting, as in the first example of this section. config.toml is read when `python_accounting` is imported, and `keyed = true` with the demonstration salt fails the import. If config.toml holds the deployment's own salt, set these two under `[hashing]`, leaving the other settings as they are:
+
+```toml
+salt = "your own salt, for example from secrets.token_hex(32)"
+keyed = true
+```
 
 The tables have plain names such as `user` and `transaction`, which your application may use as well. On PostgreSQL and MySQL, set `schema` to keep the library's tables in a schema of their own (on MySQL, a database). Set it before importing the models, and create the schema before calling `create_all`:
 
@@ -761,7 +838,7 @@ FROM ledger JOIN entity ON entity.id = ledger.entity_id
 WHERE entity.currency_id IS NOT NULL AND ledger.currency_id <> entity.currency_id;
 ```
 
-Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver that the library installs.
+Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver of the `postgres` extra.
 
 ## Supported Databases
 
