@@ -147,6 +147,12 @@
 
 ### Fixes
 
+- The README's Usage example runs again: it commits after posting each
+  Transaction, as the library no longer commits, so the Assignment no
+  longer finds them unposted. A test runs the example and checks its
+  figures and reports (#97). The bulk assignment example in the docs
+  had the same fault and is fixed too; a test runs the docs examples
+  that post.
 - A Transaction, Line Item, Assignment or Balance can be the first
   record added in a new year. A Transaction used to fail with
   `MissingReportingPeriodError`, because it was validated before the

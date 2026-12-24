@@ -206,6 +206,7 @@ session.flush()
 cash_sale.line_items.add(cash_sale_line_item)
 session.add(cash_sale)
 cash_sale.post(session) # This posts the Transaction to the Ledger
+session.commit()
 
 ```
 Now the rest of the Transactions.
@@ -242,6 +243,7 @@ session.flush()
 client_invoice.line_items.add(client_invoice_line_item)
 session.add(client_invoice)
 client_invoice.post(session)
+session.commit()
 
 cash_purchase = CashPurchase(
     narration="Cash Purchase Transaction",
@@ -266,6 +268,7 @@ session.flush()
 cash_purchase.line_items.add(cash_purchase_line_item)
 session.add(cash_purchase)
 cash_purchase.post(session)
+session.commit()
 
 supplier_bill = SupplierBill(
     narration="Credit Purchase Transaction",
@@ -290,6 +293,7 @@ session.flush()
 supplier_bill.line_items.add(supplier_bill_line_item)
 session.add(supplier_bill)
 supplier_bill.post(session)
+session.commit()
 
 journal_entry = JournalEntry(
     narration="Journal Entry Transaction",
@@ -312,6 +316,7 @@ session.flush()
 journal_entry.line_items.add(journal_entry_line_item)
 session.add(journal_entry)
 journal_entry.post(session)
+session.commit()
 
 client_receipt = ClientReceipt(
     narration="Client Receipt Transaction",
@@ -335,6 +340,7 @@ session.flush()
 client_receipt.line_items.add(client_receipt_line_item)
 session.add(client_receipt)
 client_receipt.post(session)
+session.commit()
 ```
 We can assign the Receipt to partially clear the Invoice above:
 
