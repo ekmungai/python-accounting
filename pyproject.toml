@@ -9,9 +9,11 @@ requires-python = ">=3.11"
 dependencies = [
     "sqlalchemy (>=2.1.10,<2.2)",
     "python-dateutil (>=2.9.0.post0,<3.0.0)",
-    "mysqlclient (>=2.3.2,<3.0.0)",
-    "psycopg2 (>=2.9.13,<3.0.0)",
 ]
+
+[project.optional-dependencies]
+mysql = ["mysqlclient (>=2.3.2,<3.0.0)"]
+postgres = ["psycopg2 (>=2.9.13,<3.0.0)"]
 
 [tool.poetry]
 packages = [{include = "python_accounting"}, {include = "config.toml"}]

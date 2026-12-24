@@ -2,6 +2,12 @@
 
 ### Breaking changes
 
+- The MySQL and PostgreSQL drivers are no longer installed with the
+  library (#37). They are the extras `mysql` (mysqlclient) and
+  `postgres` (psycopg2), so a plain `pip install python-accounting`
+  needs no compiler or database client libraries and uses SQLite.
+  Anyone using MySQL or PostgreSQL adds the extra when upgrading:
+  `pip install "python-accounting[postgres]"` or `[mysql]`.
 - `Transaction.post` refuses a Transaction that is already posted with
   `PostedTransactionError`. Posting one twice used to write its
   Ledgers again, which doubled its amount in every report and still
@@ -261,6 +267,7 @@
 
 ### Upgrading
 
+- MySQL and PostgreSQL users: install the driver's extra, `pip install "python-accounting[postgres]"` or `pip install "python-accounting[mysql]"` (`poetry add "python-accounting[postgres]"` with Poetry). Without it, creating the engine fails with SQLAlchemy's error that the driver module can't be found (#37).
 - Commit after adding records, including after creating an Entity: the session is no longer committed when the current Reporting Period is set (#49).
 - `chain = "entity"`: choose it before posting the first Transaction. Ledgers hashed under `legacy` fail verification once it is switched (#53).
 - `amount_precision`: the default is now 19 digits. `create_all` does not alter existing tables, so tables created with the old 13-digit default keep 13-digit columns until you widen the amount and quantity columns of `assignment`, `balance`, `ledger`, `line_item` and `transaction` yourself; the README's Configuration section has the SQL.
