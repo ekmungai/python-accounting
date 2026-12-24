@@ -828,7 +828,7 @@ upgrade(session)
 session.commit()
 ```
 
-This works from version 2.0.0 on, only adds or widens, and changes no Ledger hash. If you use a migration tool such as Alembic, put the statements in a migration instead, and call `backfill_previous_hash_id(session)` from `python_accounting.utils.ledger_verification` after them when coming from 2.1.0 or earlier.
+This works from version 2.0.0 on, only adds or widens, and changes no Ledger hash. Only PostgreSQL undoes all of it on a rollback; if an upgrade stops halfway or is rolled back on another database, run it again for the rest. If you use a migration tool such as Alembic, put the statements in a migration instead, and call `backfill_previous_hash_id(session)` from `python_accounting.utils.ledger_verification` after them when coming from 2.1.0 or earlier.
 
 Rows posted before exchange rates existed were never converted. After the upgrade, an Entity with a reporting currency counts any of its rows in another currency at a rate of 1. This query lists those rows, so they can be corrected with adjusting Journal Entries:
 

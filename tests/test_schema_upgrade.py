@@ -134,6 +134,28 @@ def _columns(engine):
     }
 
 
+def _constraints(engine):
+    """Each table's unique columns and indexes, and each column's choices and length."""
+    inspector = inspect(engine)
+    found = {}
+    for table in Base.metadata.tables:
+        indexes = inspector.get_indexes(table)
+        # SQLite gets a unique index where the others get a constraint.
+        found[table, "unique"] = sorted(
+            [tuple(item["column_names"]) for item in inspector.get_unique_constraints(table)]
+            + [tuple(index["column_names"]) for index in indexes if index.get("unique")]
+        )
+        found[table, "indexes"] = sorted(
+            tuple(index["column_names"]) for index in indexes if not index.get("unique")
+        )
+        for column in inspector.get_columns(table):
+            found[table, column["name"]] = (
+                tuple(getattr(column["type"], "enums", None) or ()),
+                getattr(column["type"], "length", None),
+            )
+    return found
+
+
 def test_a_current_database_needs_nothing(session):
     """There is nothing to find or to change."""
     assert not find(session)
@@ -160,10 +182,13 @@ def test_the_upgraded_tables_are_the_installed_ones(engine, old_database):
         upgrade(session)
         session.commit()
         assert not find(session)
-    upgraded = _columns(engine)
+    upgraded, constraints = _columns(engine), _constraints(engine)
     _drop_everything(engine)
     Base.metadata.create_all(engine)
     installed = _columns(engine)
+    # A change to the models that `find` does not look for, such as another choice for an
+    # existing column, has to be added to it before this passes again.
+    assert constraints == _constraints(engine)
     assert upgraded.keys() == installed.keys()
     for key, column in installed.items():
         if engine.dialect.name == "sqlite" and isinstance(
@@ -224,3 +249,23 @@ def test_an_empty_database(engine, session):
     _drop_everything(engine)
     with pytest.raises(ValueError, match="create_all"):
         find(session)
+
+
+def test_an_upgrade_that_was_rolled_back(engine, old_database):
+    """Running it again links the Ledgers, even where the columns were already committed."""
+    assert old_database
+    with get_session(engine) as session:
+        upgrade(session)
+        session.rollback()
+    with get_session(engine) as session:
+        upgrade(session)
+        session.commit()
+        assert not find(session)
+        assert (
+            session.scalar(
+                select(func.count(Ledger.id))
+                .where(Ledger.previous_hash_id.is_(None))
+                .execution_options(ignore_isolation=True)
+            )
+            == 1
+        )
