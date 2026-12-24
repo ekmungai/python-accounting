@@ -22,6 +22,7 @@ from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import (
     CrossEntityWriteError,
     SessionEntityError,
+    SessionUserEntityError,
     UnsavedUserError,
 )
 
@@ -93,7 +94,9 @@ class SessionOverridesMixin:
     """
     (`User`, optional): The User the session acts for. Set it to have the Transactions that
     are recorded and posted, the records deleted and the Reporting Periods whose status
-    changes carry the User's id.
+    changes carry the User's id. The User can have been loaded by another session, such as
+    the one that signed it in. It must belong to the session's Entity, unless
+    `ignore_isolation` is set on the session.
     """
 
     @property
@@ -103,12 +106,37 @@ class SessionOverridesMixin:
 
         Raises:
             UnsavedUserError: If the User is not saved yet.
+            SessionUserEntityError: If the User belongs to another Entity than the session's.
         """
         if self.user is None:
             return None
-        if self.user.id is None:
+        # From the identity key: the User may be detached and expired, when loading its
+        # id would fail.
+        state = inspect(self.user)
+        if state.identity is None:
             raise UnsavedUserError
-        return self.user.id
+        user_id = state.identity[0]
+        self._check_user_entity(state, user_id)
+        return user_id
+
+    def _check_user_entity(self, state, user_id) -> None:
+        entity = getattr(self, "entity", None)
+        identity = None if entity is None else inspect(entity).identity
+        if identity is None or self.info.get("ignore_isolation"):
+            return
+        checked = (user_id, identity[0])
+        if self.info.get("checked_user") == checked:
+            return
+        entity_id = state.dict.get("entity_id")
+        if entity_id is None:
+            table = User.__table__
+            with self.no_autoflush:
+                entity_id = self.connection().execute(
+                    select(table.c.entity_id).where(table.c.id == user_id)
+                ).scalar()
+        if entity_id != identity[0]:
+            raise SessionUserEntityError
+        self.info["checked_user"] = checked
 
     def get(self, model, primary_key, **kwargs) -> Mapped["Base"]:
         """
@@ -226,6 +254,7 @@ class SessionOverridesMixin:
         recycled = instance.history[-1]
         instance.deleted_at = None
         instance.updated_at = recycled.restored_at = datetime.now(timezone.utc)
+        recycled.restored_by_id = self.user_id
         self.flush()
         return True
 
@@ -250,6 +279,22 @@ class SessionOverridesMixin:
         if hasattr(instance, "validate_delete"):
             instance.validate_delete(self)
         instance.destroyed_at = instance.updated_at = datetime.now(timezone.utc)
+        if self.user_id is not None:
+            # Kept with the deletion it follows, or on a row of its own when the record
+            # was not deleted first. Without a User nothing is added, as before.
+            history = instance.history
+            if not history or history[-1].restored_at is not None:
+                history.append(
+                    Recycled(
+                        recycled_id=instance.id,
+                        entity_id=(
+                            instance.id
+                            if isinstance(instance, Entity)
+                            else instance.entity_id
+                        ),
+                    )
+                )
+            history[-1].destroyed_by_id = self.user_id
         self.flush()
         return True
 
