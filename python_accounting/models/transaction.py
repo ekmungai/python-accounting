@@ -113,6 +113,7 @@ class Transaction(IsolatingMixin, Recyclable):
     )
     """(`int`, optional): The id of the posted Transaction that this Journal Entry reverses.
     Set by `reverse`, and unique, so a Transaction is reversed at most once."""
+    _posting = False  # set while the session's User is recorded as the one posting
     created_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
     """(`int`, optional): The id of the User of the session that recorded the Transaction."""
     posted_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
@@ -180,6 +181,24 @@ class Transaction(IsolatingMixin, Recyclable):
             f"Transaction ledgers cannot be {'Removed' if is_remove else 'Added'} manually."
         )
 
+    def current_line_items(self) -> list:
+        """
+        The Line Items that count towards the Transaction, leaving out deleted ones.
+
+        `line_items` still holds a deleted Line Item, as loading a relationship doesn't
+        leave out deleted records. One that was posted is kept, so that the amount
+        of a posted Transaction stays what its Ledgers say.
+
+        Returns:
+            list: The Line Items to add up and to post.
+        """
+        return [
+            line_item
+            for line_item in self.line_items
+            if (line_item.deleted_at is None and line_item.destroyed_at is None)
+            or line_item.ledgers
+        ]
+
     @property
     def _places(self) -> int:
         """The decimal places to round to, None for the default of 4."""
@@ -222,7 +241,7 @@ class Transaction(IsolatingMixin, Recyclable):
             line_tax_amounts_for_items,
         )
 
-        lines = list(self.line_items)
+        lines = self.current_line_items()
         return line_tax_amounts_for_items(lines, self._places), lines
 
     @property
@@ -232,9 +251,9 @@ class Transaction(IsolatingMixin, Recyclable):
             - taxes (dict): The taxes applied to the Transaction and their amounts.
             - amount (str): The total tax applied to the Transaction.
         """
-        if not any(line_item.tax_id for line_item in self.line_items):
-            return {"total": Decimal(0), "taxes": {}}
         (total, amounts), lines = self._line_tax_amounts()
+        if not any(line_item.tax_id for line_item in lines):
+            return {"total": Decimal(0), "taxes": {}}
         taxes = {}
         for line_item, amount in zip(lines, amounts):
             if not line_item.tax_id:
@@ -275,12 +294,12 @@ class Transaction(IsolatingMixin, Recyclable):
             money_quantize,
         )
 
-        if not self.line_items:
+        (_, amounts), lines = self._line_tax_amounts()
+        if not lines:
             # No line items: Decimal(0), matching the Decimal annotation
             # (L3). The old int 0 forced callers doing Decimal-only
             # operations on the result to special-case it.
             return Decimal(0)
-        (_, amounts), lines = self._line_tax_amounts()
         tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
         return money_quantize(
             sum(
@@ -290,7 +309,7 @@ class Transaction(IsolatingMixin, Recyclable):
                     if l.tax_id and not l.tax_inclusive
                     else 0
                 )
-                for l in iter(self.line_items)
+                for l in lines
                 if l.credited != self.credited
             )
         )
@@ -393,6 +412,62 @@ class Transaction(IsolatingMixin, Recyclable):
         if posted is not None:
             raise PostedTransactionError("A Transaction can only be posted once.")
 
+    def _record_user(self, session, relation: str, user_id) -> None:
+        # Sets the id, and the relationship too if it was set by hand: the flush would
+        # otherwise copy its User's id over the one set here.
+        from python_accounting.models import User  # pylint: disable=import-outside-toplevel
+
+        setattr(self, f"{relation}_id", user_id)
+        if inspect(self).attrs[relation].history.has_changes():
+            user = None
+            if user_id is not None:
+                with session.no_autoflush:
+                    user = session.scalar(
+                        select(User)
+                        .where(User.id == user_id)
+                        .execution_options(ignore_isolation=True)
+                    )
+            setattr(self, relation, user)
+
+    def record_poster(self, session) -> None:
+        """
+        Records the session's User as the one posting the Transaction, and flushes. Called
+        by posting and reversing, just before the Ledgers are written.
+
+        Args:
+            session (Session): The accounting session to which the Transaction belongs.
+
+        Returns:
+            None
+        """
+        self._posting = True
+        try:
+            self.posted_by_id = session.user_id
+            session.flush()
+        finally:
+            self._posting = False
+
+    def _check_period_not_closing(self, session) -> None:
+        # Validation saw the Reporting Period as this session knows it, which another
+        # session may be closing, or have closed since it was loaded. The status is read
+        # again with a shared lock on the period's row. Closing a period locks that row
+        # first (see YearEnd.close), so this waits for a closing under way and then finds
+        # the period closed, and a closing waits for the postings under way and then
+        # counts them. Postings do not wait for each other.
+        period = ReportingPeriod.get_period(session, self.transaction_date)
+        table = ReportingPeriod.__table__
+        status = (
+            session.connection()
+            .execute(
+                select(table.c.status)
+                .where(table.c.id == period.id)
+                .with_for_update(read=True)
+            )
+            .scalar()
+        )
+        if status == ReportingPeriod.Status.CLOSED:
+            raise ClosedReportingPeriodError(period)
+
     def post(self, session) -> None:
         """
         Posts the Transaction to the Ledger.
@@ -415,7 +490,7 @@ class Transaction(IsolatingMixin, Recyclable):
             Ledger,
         )
 
-        if not self.line_items:
+        if not self.current_line_items():
             raise MissingLineItemError
 
         session.flush()
@@ -423,6 +498,7 @@ class Transaction(IsolatingMixin, Recyclable):
         # The flush validates only what has changed. The Reporting Period may have closed,
         # or a Line Item changed, since the Transaction was last saved.
         self.validate(session)
+        self._check_period_not_closing(session)
         if self.reverses_id is None:
             self.decimal_places = session.get(Currency, self.currency_id).decimal_places
         if self.exchange_rate is None:
@@ -432,8 +508,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 self.currency_id,
                 self.transaction_date,
             )
-        self.posted_by_id = session.user_id
-        session.flush()
+        self.record_poster(session)
         Ledger.post(session, self)
 
     def reverse(self, session, date: datetime, narration: str = None) -> "Transaction":
@@ -530,10 +605,18 @@ class Transaction(IsolatingMixin, Recyclable):
             raise PostedTransactionError("A Posted Transaction cannot be modified.")
 
         # Always those of the session, whatever the Transaction was given.
-        self.created_by_id = (
-            session.user_id
-            if self.id is None
-            else self.stored_value(session, "created_by_id")
+        self._record_user(
+            session,
+            "created_by",
+            (
+                session.user_id
+                if self.id is None
+                else self.stored_value(session, "created_by_id")
+            ),
+        )
+        # Not posted yet, or it would have been refused above
+        self._record_user(
+            session, "posted_by", session.user_id if self._posting else None
         )
         account = self._get_main_account(session)
 
@@ -568,7 +651,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 session, self.transaction_type, reporting_period
             )
 
-        for line_item in self.line_items:
+        for line_item in self.current_line_items():
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
         self._check_line_items(session)
@@ -631,8 +714,9 @@ class Transaction(IsolatingMixin, Recyclable):
             if missing := ids.difference(available):
                 raise UnavailableAccountError(model.__name__, sorted(missing))
 
-        check(Account, [line_item.account_id for line_item in self.line_items])
-        check(Tax, [line_item.tax_id for line_item in self.line_items])
+        lines = self.current_line_items()
+        check(Account, [line_item.account_id for line_item in lines])
+        check(Tax, [line_item.tax_id for line_item in lines])
 
     def _check_currencies(self, session) -> None:
         """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.
@@ -652,7 +736,7 @@ class Transaction(IsolatingMixin, Recyclable):
         if entity.currency_id is None:
             return
         allowed = {self.currency_id, entity.currency_id}
-        for line_item in self.line_items:
+        for line_item in self.current_line_items():
             accounts = [session.get(Account, line_item.account_id)]
             if line_item.tax_id:
                 accounts.append(session.get(Account, line_item.tax.account_id))

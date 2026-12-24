@@ -26,6 +26,11 @@ class Recycled(IsolatingMixin, Base):
     """(`int`, optional): The id of the User of the session that deleted the model."""
     restored_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=True)
     """(`datetime`, optional): The time the model was restored."""
+    restored_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that restored the model."""
+    destroyed_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
+    """(`int`, optional): The id of the User of the session that destroyed the model. A
+    model destroyed without being deleted first has a row for it alone."""
 
     # relationships
     subject: Mapped["Recyclable"] = relationship(
@@ -35,6 +40,10 @@ class Recycled(IsolatingMixin, Base):
 
     recycled_by: Mapped["User"] = relationship(foreign_keys=[recycled_by_id])
     """(`User`, optional): The User of the session that deleted the model."""
+    restored_by: Mapped["User"] = relationship(foreign_keys=[restored_by_id])
+    """(`User`, optional): The User of the session that restored the model."""
+    destroyed_by: Mapped["User"] = relationship(foreign_keys=[destroyed_by_id])
+    """(`User`, optional): The User of the session that destroyed the model."""
 
     def __repr__(self) -> str:
         return "<{}> {}{}{}".format(  # pylint: disable=consider-using-f-string

@@ -25,6 +25,7 @@ from python_accounting.utils.reporting_period_repair import (
     CLOSED_PERIOD,
     MISSING_PERIOD,
     REPAIR_CAVEAT,
+    REPAIR_REASON,
     find,
     repair,
 )
@@ -214,6 +215,27 @@ def test_repair_restores_a_rolled_over_entity(
 
     assert not find(session).periods
     assert not find(session).balances
+
+
+def test_repair_records_reopening_the_running_period(
+    session, entity, currency, old_rollover, freeze_today
+):
+    """The trail of status changes ends where the period is: open again."""
+    bank = _account(session, entity, currency, Account.AccountType.BANK, "Bank")
+    running, _ = old_rollover()
+    _balance(session, entity, bank)
+    freeze_today(YEAR, 3, 15)
+
+    repair(session, find(session))
+    session.commit()
+
+    assert [
+        (change.from_status, change.to_status, change.reason)
+        for change in running.status_changes(session)
+    ] == [
+        (ReportingPeriod.Status.OPEN, ReportingPeriod.Status.ADJUSTING, None),
+        (ReportingPeriod.Status.ADJUSTING, ReportingPeriod.Status.OPEN, REPAIR_REASON),
+    ]
 
 
 def test_period_count_is_reused_after_repair(session, entity, currency, old_rollover, freeze_today):

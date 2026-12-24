@@ -7,12 +7,14 @@
 
 """Closing a Reporting Period carries its balances into the next one."""
 
+import threading
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
+from python_accounting.database.session import get_session
 from python_accounting.exceptions import (
     CarriedForwardBalanceError,
     ClosedReportingPeriodError,
@@ -458,3 +460,160 @@ def test_retained_earnings_in_another_currency(session, entity, periods, account
     session.commit()
     with pytest.raises(YearEndError, match="reporting currency"):
         YearEnd(session, LAST_YEAR, accounts["earnings"].id)
+
+
+def test_a_carried_balance_is_only_made_by_closing(session, entity, periods, accounts):
+    """One made or marked by hand would be a total nobody worked out."""
+    record = Balance(
+        transaction_date=datetime(LAST_YEAR, 1, 1) - timedelta(days=1),
+        transaction_type=ClientInvoice(
+            account_id=accounts["client"].id, entity_id=entity.id
+        ).transaction_type,
+        amount=Decimal(100),
+        balance_type=Balance.BalanceType.DEBIT,
+        carried_forward=True,
+        account_id=accounts["client"].id,
+        reporting_period_id=periods[1].id,
+        entity_id=entity.id,
+    )
+    session.add(record)
+    with pytest.raises(CarriedForwardBalanceError):
+        session.commit()
+    session.rollback()
+
+    record = Balance(
+        transaction_date=datetime(LAST_YEAR, 1, 1) - timedelta(days=1),
+        transaction_type=ClientInvoice(
+            account_id=accounts["client"].id, entity_id=entity.id
+        ).transaction_type,
+        amount=Decimal(100),
+        balance_type=Balance.BalanceType.DEBIT,
+        account_id=accounts["client"].id,
+        entity_id=entity.id,
+    )
+    session.add(record)
+    session.commit()
+    record.carried_forward = True
+    with pytest.raises(CarriedForwardBalanceError):
+        session.commit()
+
+
+def test_a_replaced_carried_balance_cannot_be_restored(
+    session, periods, accounts, books
+):
+    """Restored, it would count on top of the Balances that replaced it."""
+    assert books
+    year_end = YearEnd(session, LAST_YEAR, accounts["earnings"].id)
+    replaced = year_end.close(session)
+    session.commit()
+    periods[0].change_status(session, Status.ADJUSTING, "Audit adjustment")
+    year_end.close(session)
+    session.commit()
+
+    with pytest.raises(CarriedForwardBalanceError):
+        session.restore(replaced[0])
+    session.rollback()
+    assert _openings(session, accounts) == CARRIED
+
+
+def test_nothing_is_posted_to_a_period_while_it_is_closed(
+    engine, session, entity, periods, accounts, books
+):
+    """Another session's posting waits for the closing, and is then refused."""
+    if engine.dialect.name == "sqlite":
+        pytest.skip("SQLite has no row locks: one connection writes at a time")
+    assert books
+    YearEnd(session, LAST_YEAR, accounts["earnings"].id).close(session)  # not committed
+    ids = {name: account.id for name, account in accounts.items()}
+    outcome = {}
+
+    def post_late_entry():
+        try:
+            with get_session(engine, entity_id=entity.id) as other:
+                entry = JournalEntry(
+                    narration="Late entry",
+                    transaction_date=datetime(LAST_YEAR, 12, 30),
+                    account_id=ids["supplier"],
+                    entity_id=entity.id,
+                )
+                other.add(entry)
+                other.flush()
+                line = LineItem(
+                    narration="Late line",
+                    account_id=ids["costs"],
+                    amount=Decimal(30),
+                    entity_id=entity.id,
+                )
+                other.add(line)
+                other.flush()
+                entry.line_items.add(line)
+                other.flush()
+                entry.post(other)
+                other.commit()
+                outcome["result"] = "posted"
+        except ClosedReportingPeriodError:
+            outcome["result"] = "refused"
+
+    thread = threading.Thread(target=post_late_entry)
+    thread.start()
+    thread.join(3)
+    assert thread.is_alive(), "the posting did not wait for the closing"
+    session.commit()
+    thread.join(30)
+
+    assert outcome == {"result": "refused"}
+    assert periods[0].status == Status.CLOSED
+    assert _openings(session, accounts) == CARRIED
+
+
+def test_a_closing_waits_for_a_posting_under_way(
+    engine, session, entity, periods, accounts, books
+):
+    """A posting not yet committed is in the balances carried forward."""
+    if engine.dialect.name == "sqlite":
+        pytest.skip("SQLite has no row locks: one connection writes at a time")
+    assert books and periods
+    earnings_id = accounts["earnings"].id
+    entry = JournalEntry(
+        narration="Late entry",
+        transaction_date=datetime(LAST_YEAR, 12, 30),
+        account_id=accounts["supplier"].id,
+        entity_id=entity.id,
+    )
+    session.add(entry)
+    session.flush()
+    line = LineItem(
+        narration="Late line",
+        account_id=accounts["costs"].id,
+        amount=Decimal(30),
+        entity_id=entity.id,
+    )
+    session.add(line)
+    session.flush()
+    entry.line_items.add(line)
+    session.flush()
+    entry.post(session)  # not committed
+    outcome = {}
+
+    def close_the_year():
+        with get_session(engine, entity_id=entity.id) as other:
+            year_end = YearEnd(other, LAST_YEAR, earnings_id)
+            other.rollback()  # a new transaction, so the balances are read after the wait
+            year_end.close(other)
+            other.commit()
+            outcome["net_profit"] = year_end.net_profit
+
+    thread = threading.Thread(target=close_the_year)
+    thread.start()
+    thread.join(3)
+    assert thread.is_alive(), "the closing did not wait for the posting"
+    session.commit()
+    thread.join(30)
+
+    assert outcome == {"net_profit": Decimal(150)}
+    session.expire_all()
+    assert _openings(session, accounts) == {
+        **CARRIED,
+        "supplier": Decimal(-150),
+        "earnings": Decimal(-150),
+    }
