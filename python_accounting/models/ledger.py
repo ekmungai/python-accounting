@@ -10,6 +10,7 @@ Represents an entry in the Ledger.
 
 """
 import hashlib
+import hmac
 from datetime import datetime
 from copy import deepcopy
 from decimal import Decimal
@@ -17,7 +18,7 @@ from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, ForeignKey, Enum, Index, select, update, func
 from python_accounting.mixins import IsolatingMixin
-from python_accounting.config import config
+from python_accounting.config import config, check_keyed, check_strong_algorithm
 from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
 
@@ -73,11 +74,35 @@ def _hash_input_values(source, predecessor_hash) -> list:
     return values
 
 
-def _digest_hash(algorithm, values) -> str:
-    """The hex digest of the comma-joined hash-input values."""
-    return getattr(hashlib, algorithm)(
-        ",".join(map(str, values)).encode()
-    ).hexdigest()
+def hashing_settings(hashing=None, chain=None) -> dict:
+    """The hashing settings to hash under: the configured ones, with any given replacing them.
+
+    Args:
+        hashing (dict): Any of 'salt', 'algorithm', 'chain' and 'keyed', in place of the
+            configured ones. Defaults to None, for the configured settings.
+        chain (str): The chain, in place of the configured one or that in `hashing`.
+
+    Returns:
+        dict: The salt, algorithm, chain and whether the hashes are keyed.
+    """
+    settings = {"chain": "legacy", "keyed": False, **config.hashing, **(hashing or {})}
+    if chain is not None:
+        settings["chain"] = chain
+    return settings
+
+
+def _digest_hash(settings, values) -> str:
+    """The hex digest of the comma-joined hash-input values.
+
+    Keyed (#82), it is an HMAC with the salt as its key, so no hash can be
+    recomputed without the salt, not only an Entity's first.
+    """
+    message = ",".join(map(str, values)).encode()
+    if settings.get("keyed"):
+        return hmac.new(
+            settings["salt"].encode(), message, settings["algorithm"]
+        ).hexdigest()
+    return getattr(hashlib, settings["algorithm"])(message).hexdigest()
 
 
 class Ledger(  # pylint: disable=too-many-instance-attributes
@@ -402,7 +427,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         return connection.execute(query).first()
 
     def get_hash(
-        self, connection, locking=False, chain=None, *, previous=_UNSET
+        self, connection, locking=False, chain=None, *, previous=_UNSET, hashing=None
     ) -> str:
         """Calculate the hash of the Ledger.
 
@@ -414,7 +439,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         post, folio, line item, and tax ids, then, for a row
         converted from a foreign Currency, its rate and local amount
         (see `_hash_input_values`). Existing rows keep verifying with
-        no migration and no rehash.
+        no migration and no rehash. With `keyed` set, the digest is
+        an HMAC keyed with the salt (#82).
 
         Args:
             connection (Connection): The database connection of the accounting session
@@ -431,25 +457,26 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 ``row.hash``). When omitted it is looked up here. Only
                 used when the chain is ``entity``: in ``legacy`` mode
                 the row at ``id - 1`` is always used, as before.
+            hashing (dict): Keyword only. Any of 'salt', 'algorithm',
+                'chain' and 'keyed' to hash under in place of the configured ones,
+                as `rehash_ledgers` does. `chain` takes precedence.
 
         Returns:
             str: The hex digest of the Ledger's contents.
         """
-        algorithm = config.hashing["algorithm"]
+        settings = hashing_settings(hashing, chain)
 
-        if (chain or config.hashing.get("chain", "legacy")) == "entity":
+        if settings["chain"] == "entity":
             if previous is _UNSET:
                 previous = self.get_predecessor(connection, locking=locking)
-            predecessor_hash = previous.hash if previous else config.hashing["salt"]
+            predecessor_hash = previous.hash if previous else settings["salt"]
         else:
             last = connection.execute(
                 select(Ledger).where(Ledger.id == self.id - 1)
             ).fetchone()
-            predecessor_hash = last.hash if last else config.hashing["salt"]
+            predecessor_hash = last.hash if last else settings["salt"]
 
-        return _digest_hash(
-            algorithm, _hash_input_values(self, predecessor_hash)
-        )
+        return _digest_hash(settings, _hash_input_values(self, predecessor_hash))
 
     @staticmethod
     def rehash_from(connection, entity_id, start_id) -> None:
@@ -479,8 +506,18 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 accounting session.
             entity_id (int): The Entity whose chain is rehashed.
             start_id (int): The id of the first Ledger to rehash.
+
+        Raises:
+            WeakHashingAlgorithmError: If the configured algorithm is not
+                one new hashes may be written with, before anything is
+                written.
+            ValueError: If the hashes are keyed with a salt that protects
+                nothing, such as the demonstration one (#82), before
+                anything is written.
         """
-        algorithm = config.hashing["algorithm"]
+        settings = hashing_settings()
+        check_strong_algorithm(settings["algorithm"])
+        check_keyed(settings["keyed"], settings["salt"])
         entity_chain = config.hashing.get("chain", "legacy") == "entity"
         predecessor = connection.execute(
             select(Ledger.id, Ledger.hash)
@@ -491,7 +528,7 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         ).first()
         predecessor_id = predecessor.id if predecessor else None
         predecessor_hash = (
-            predecessor.hash if predecessor else config.hashing["salt"]
+            predecessor.hash if predecessor else settings["salt"]
         )
         tail = connection.execute(
             select(
@@ -518,10 +555,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 last = connection.execute(
                     select(Ledger.hash).where(Ledger.id == row.id - 1)
                 ).fetchone()
-                predecessor_hash = last.hash if last else config.hashing["salt"]
-            new_hash = _digest_hash(
-                algorithm, _hash_input_values(row, predecessor_hash)
-            )
+                predecessor_hash = last.hash if last else settings["salt"]
+            new_hash = _digest_hash(settings, _hash_input_values(row, predecessor_hash))
             connection.execute(
                 update(Ledger)
                 .where(Ledger.id == row.id)

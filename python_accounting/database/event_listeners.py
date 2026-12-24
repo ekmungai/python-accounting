@@ -28,7 +28,7 @@ from python_accounting.models import (
 )
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import MissingEntityError, MissingSessionEntityError
-from python_accounting.config import config
+from python_accounting.config import config, check_keyed, check_strong_algorithm
 
 
 def _filter_options(execute_state, option) -> bool:
@@ -54,6 +54,12 @@ _SETTING_PERIOD = "setting_reporting_period"
 
 
 # pylint: disable=too-few-public-methods
+def _check_hashing_settings() -> None:
+    """Refuses hashing settings new Ledger hashes may not be written with (#70, #82)."""
+    check_strong_algorithm(config.hashing["algorithm"])
+    check_keyed(config.hashing.get("keyed", False), config.hashing["salt"])
+
+
 class EventListenersMixin:
     """
     Event Listeners class.
@@ -229,6 +235,8 @@ class EventListenersMixin:
         ledgers = [model for model in self.new if isinstance(model, Ledger)]
         if not ledgers:
             return
+        # Normally refused before the flush already; this covers Ledgers added during it.
+        _check_hashing_settings()
         connection = self.connection()
         for ledger in sorted(ledgers, key=lambda row: row.id):
             # The predecessor is read with a locking read (#56), so
@@ -244,6 +252,14 @@ class EventListenersMixin:
                     previous_hash_id=previous.id if previous else None,
                 )
             )
+
+    def _check_hashing_algorithm(self, _, __) -> None:
+        # New Ledger records are hashed after the flush (_set_ledger_hashes). A weak algorithm
+        # is refused here, before anything is written, rather than mid-flush (#70), and so are
+        # keyed hashes with a salt that protects nothing, such as the demonstration one (#82),
+        # however the settings were set.
+        if any(isinstance(model, Ledger) for model in self.new):
+            _check_hashing_settings()
 
     def _lock_entities(self, _, __) -> None:
         # Numbering: a new Transaction is numbered from the highest number its Entity has used
@@ -315,6 +331,9 @@ def register_listeners(session_class) -> None:
     )
     event.listen(
         session_class, "transient_to_pending", EventListenersMixin._set_object_index
+    )
+    event.listen(
+        session_class, "before_flush", EventListenersMixin._check_hashing_algorithm
     )
     # The Entity locks come first: validation numbers new Transactions under them.
     event.listen(session_class, "before_flush", EventListenersMixin._lock_entities)

@@ -605,7 +605,9 @@ import os
 from python_accounting.config import config
 
 config.configure_database("postgresql+psycopg2://example-user:example-password@example.invalid/accounting")
-config.configure_hashing(salt=os.environ["PYTHON_ACCOUNTING_HASH_SALT"], chain="entity")
+config.configure_hashing(
+    salt=os.environ["PYTHON_ACCOUNTING_HASH_SALT"], chain="entity", keyed=True
+)
 config.configure_dates(long="%d %B %Y")
 
 from python_accounting.models import Entity  # import models and reports after configuring
@@ -613,7 +615,9 @@ from python_accounting.models import Entity  # import models and reports after c
 
 The default salt is a demonstration value. Every deployment is expected to set its own before posting any Transactions: generate it rather than inventing a guessable phrase, for example with `secrets.token_hex(32)` from the standard library, and keep it with the rest of the deployment's secrets, as the example does by reading it from the environment.
 
-The salt only starts the hash chain. With `chain="entity"` it enters the hash of each Entity's first Ledger record; with `"legacy"` it also enters that of any record whose id doesn't follow a Ledger record's. Every other hash is built from the stored hash of the record before it. The hashes therefore show a record that was changed without recomputing them, but someone who can write to the database can change a record and recompute the hashes after it without knowing the salt. They are a check on the data, not a protection of it: protect the database itself.
+Unless the hashes are keyed, the salt only starts the hash chain. With `chain="entity"` it enters the hash of each Entity's first Ledger record; with `"legacy"` it also enters that of any record whose id doesn't follow a Ledger record's. Every other hash is built from the stored hash of the record before it. Those hashes show a record that was changed without recomputing them, but someone who can write to the database can change a record and recompute the hashes after it without knowing the salt.
+
+With `keyed=True` (`keyed = true` under `[hashing]`), every hash is an HMAC keyed with the salt (#82), so recomputing any hash needs the salt, which the database doesn't hold: a changed record fails verification however its hashes are recomputed, unless the salt is known. Keyed hashes need a salt of the deployment's own: the demonstration salt is refused with them. They are off by default so existing databases keep verifying; records verify only under the setting they were hashed with, so key existing records with `rehash_ledgers` (below). Keyed or not, the hashes show changes; they don't prevent them, so protect the database and the salt.
 
 `chain="entity"` links each Ledger record's hash to the previous Ledger record of the same Entity, so changing a record fails its own verification, and changing its hash also fails the verification of the next Ledger record of the Entity. Each link is checked on its own, so check every Transaction to find a change. The default, `"legacy"`, keeps the hashes of earlier versions; records verify only under the setting they were hashed with, so choose it before posting. With `entity`, posting locks the Entity's row until the session commits or rolls back, so sessions posting for the same Entity at once take turns, and each Ledger record links to the one before it. On MySQL and MariaDB the lock is taken before the first record of the Entity is inserted, not just before posting, so other sessions writing records of that Entity also wait until the session ends. Under PostgreSQL's `REPEATABLE READ` or `SERIALIZABLE`, the session that waited fails with a serialization error instead; roll back and post again. Whatever the chain, recording a new Transaction also locks its Entity until the session ends, so two sessions can't give Transactions the same number. The number follows the highest one in use for its prefix and Reporting Period, such as `JN01/0007`, so numbers given by hand don't clash with later ones (#58).
 
@@ -624,14 +628,65 @@ from python_accounting.config import config
 from python_accounting.utils.ledger_rehash import rehash_ledgers
 
 rehashed = rehash_ledgers(session, from_chain="legacy", to_chain="entity")
-# Change only the chain: configure_hashing resets any salt or algorithm it isn't given.
+# Change only the chain: configure_hashing resets any setting it isn't given.
 config.configure_hashing(
-    salt=config.hashing["salt"], algorithm=config.hashing["algorithm"], chain="entity"
+    salt=config.hashing["salt"],
+    algorithm=config.hashing["algorithm"],
+    chain="entity",
+    keyed=config.hashing["keyed"],
 )
 session.commit()
 ```
 
-Then set `chain = "entity"` under `[hashing]` in config.toml, leaving `salt` and `algorithm` as they are.
+Then set `chain = "entity"` under `[hashing]` in config.toml, leaving the other settings as they are.
+
+New hashes are written only with a strong algorithm: `sha256` (the default), `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s` (#70). Any other algorithm hashlib names, such as `md5` or `sha1`, can still be configured so that existing records verify, but posting, erasing a Ledger record or re-hashing to it raises `WeakHashingAlgorithmError` before anything is written. An algorithm hashlib doesn't know fails when it is configured. To leave a weak algorithm, re-hash the records with `rehash_ledgers`, which takes the old and new settings as `from_hashing` and `to_hashing`. Each holds any of `salt`, `algorithm`, `chain` and `keyed`, and the configured ones fill in the rest. The same call changes the salt:
+
+```python
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+# The records are hashed with md5, which is still configured.
+rehashed = rehash_ledgers(
+    session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"}
+)
+# Change only the algorithm: configure_hashing resets any setting it isn't given.
+config.configure_hashing(
+    salt=config.hashing["salt"],
+    algorithm="sha256",
+    chain=config.hashing["chain"],
+    keyed=config.hashing["keyed"],
+)
+session.commit()
+```
+
+Then set `algorithm = "sha256"` under `[hashing]` in config.toml.
+
+To key the records of an existing database, re-hash them with `"keyed": True`, giving the deployment's own salt at the same time if they were hashed with the demonstration one:
+
+```python
+import os
+
+from python_accounting.config import config
+from python_accounting.utils.ledger_rehash import rehash_ledgers
+
+salt = os.environ["PYTHON_ACCOUNTING_HASH_SALT"]
+rehashed = rehash_ledgers(session, to_hashing={"salt": salt, "keyed": True})
+config.configure_hashing(
+    salt=salt,
+    algorithm=config.hashing["algorithm"],
+    chain=config.hashing["chain"],
+    keyed=True,
+)
+session.commit()
+```
+
+Then make the setting last. If the salt stays out of config.toml, as when it comes from the environment, leave `keyed = false` and the demonstration salt in the file, and configure the salt with `keyed=True` in code before posting, as in the first example of this section. config.toml is read when `python_accounting` is imported, and `keyed = true` with the demonstration salt fails the import. If config.toml holds the deployment's own salt, set these two under `[hashing]`, leaving the other settings as they are:
+
+```toml
+salt = "your own salt, for example from secrets.token_hex(32)"
+keyed = true
+```
 
 Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
 
