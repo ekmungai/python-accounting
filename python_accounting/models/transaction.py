@@ -102,6 +102,12 @@ class Transaction(IsolatingMixin, Recyclable):
     Transaction is posted. It is copied, so later changes to the Exchange Rates do not
     change a posted Transaction.
     """
+    decimal_places: Mapped[int] = mapped_column(nullable=True)
+    """
+    (`int`, optional): The decimal places the posted amounts were rounded to: those of the
+    Currency when the Transaction was posted, or 4 if it had none set. It is copied, so
+    setting them on the Currency later does not change a posted Transaction.
+    """
     reverses_id: Mapped[int] = mapped_column(
         ForeignKey("transaction.id"), nullable=True, unique=True
     )
@@ -184,6 +190,34 @@ class Transaction(IsolatingMixin, Recyclable):
             or line_item.ledgers
         ]
 
+    @property
+    def _places(self) -> int:
+        """The decimal places to round to, None for the default of 4."""
+        if self.is_posted or self.reverses_id is not None:
+            return self.decimal_places
+        return self.currency.decimal_places if self.currency else None
+
+    def line_amount(self, line_item) -> Decimal:
+        """
+        The amount a Line Item posts, without tax: its amount times its quantity, rounded
+        to the decimal places of the Transaction's Currency if they are set.
+
+        Args:
+            line_item (LineItem): A Line Item of the Transaction.
+
+        Returns:
+            Decimal: The amount.
+        """
+        return self._round(line_item.amount * line_item.quantity)
+
+    def _round(self, amount) -> Decimal:
+        from python_accounting.utils.rounding import (  # pylint: disable=import-outside-toplevel
+            money_quantize,
+        )
+
+        places = self._places
+        return amount if places is None else money_quantize(amount, places)
+
     def _line_tax_amounts(self) -> tuple:
         """
         The quantized tax total and per-line tax amounts for this Transaction.
@@ -199,7 +233,7 @@ class Transaction(IsolatingMixin, Recyclable):
         )
 
         lines = self.current_line_items()
-        return line_tax_amounts_for_items(lines), lines
+        return line_tax_amounts_for_items(lines, self._places), lines
 
     @property
     def tax(self) -> dict:
@@ -260,7 +294,7 @@ class Transaction(IsolatingMixin, Recyclable):
         tax_by_line = {id(line): amount for line, amount in zip(lines, amounts)}
         return money_quantize(
             sum(
-                l.amount * l.quantity
+                self.line_amount(l)
                 + (
                     tax_by_line[id(l)]
                     if l.tax_id and not l.tax_inclusive
@@ -406,6 +440,7 @@ class Transaction(IsolatingMixin, Recyclable):
             None
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Currency,
             Entity,
             ExchangeRate,
             Ledger,
@@ -420,6 +455,8 @@ class Transaction(IsolatingMixin, Recyclable):
         # or a Line Item changed, since the Transaction was last saved.
         self.validate(session)
         self._check_period_not_closing(session)
+        if self.reverses_id is None:
+            self.decimal_places = session.get(Currency, self.currency_id).decimal_places
         if self.exchange_rate is None:
             self.exchange_rate = ExchangeRate.get_rate(
                 session,
@@ -427,7 +464,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 self.currency_id,
                 self.transaction_date,
             )
-            session.flush()
+        session.flush()
         Ledger.post(session, self)
 
     def reverse(self, session, date: datetime, narration: str = None) -> "Transaction":

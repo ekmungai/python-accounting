@@ -1,3 +1,15 @@
+## Unreleased
+
+### Added
+
+- `Currency.decimal_places`, the decimal places that amounts in the
+  currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
+  and converted amounts posted from then on are rounded to it, half
+  up. `iso_decimal_places(code)` in `python_accounting.utils.rounding`
+  gives the ISO 4217 value. It is not set by default, and amounts are
+  then rounded to 4 places as before. New columns on `currency` and
+  `transaction`; see the README.
+
 ## 3.1.0 - 2026-12-24
 
 ### Breaking changes

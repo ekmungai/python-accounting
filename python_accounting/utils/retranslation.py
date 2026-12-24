@@ -121,7 +121,9 @@ class Retranslation:
             if balance == 0 and local_balance == 0:
                 continue
             rate = self._rate(session, account.currency_id)
-            retranslated = money_quantize(Decimal(balance) * rate)
+            retranslated = money_quantize(
+                Decimal(balance) * rate, self.entity.currency.decimal_places
+            )
             if retranslated != local_balance:
                 lines.append(
                     RetranslationLine(

@@ -479,6 +479,7 @@ class Account(IsolatingMixin, Recyclable):
             session, start_date, end_date
         )
         local = not schedule and self.sums_local(local)
+        reporting = self.entity.currency
 
         statement = (
             {
@@ -587,7 +588,8 @@ class Account(IsolatingMixin, Recyclable):
                             1
                             if transaction.exchange_rate is None
                             else transaction.exchange_rate
-                        )
+                        ),
+                        reporting.decimal_places if reporting else None,
                     )
                     statement["total_amount"] += transaction.amount
                     statement["cleared_amount"] += transaction.cleared_amount

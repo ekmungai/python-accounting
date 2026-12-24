@@ -9,9 +9,10 @@
 Explicit money rounding.
 
 One rounding mode for all money in the library: ROUND_HALF_UP, stated once
-as MONEY_ROUNDING. Every money result is quantized to MONEY_SCALE decimal
-places, the scale of the amount columns, at the point it is computed, not at
-storage, so the Python-side summaries agree with the stored ledgers.
+as MONEY_ROUNDING. Every money result is quantized at the point it is
+computed, not at storage, so the Python-side summaries agree with the stored
+ledgers. It is quantized to the `decimal_places` of its Currency, or to
+MONEY_SCALE, the scale of the amount columns, where the Currency has none set.
 Tax computations run inside an explicit localcontext with TAX_PRECISION, so
 a result never depends on the caller's ambient Decimal context.
 """
@@ -33,25 +34,56 @@ independent of whatever context the caller happens to be using.
 """
 
 
-def money_quantize(value: Decimal) -> Decimal:
+_ISO_4217_PLACES = {
+    0: (
+        "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF"
+    ).split(),
+    3: "BHD IQD JOD KWD LYD OMR TND".split(),
+}
+
+
+def iso_decimal_places(code: str) -> int:
     """
-    Quantize a money value to MONEY_SCALE decimal places with MONEY_ROUNDING.
+    The decimal places of a currency's smallest unit in ISO 4217, e.g. 2 for EUR, 0 for JPY.
+
+    Args:
+        code (str): The ISO 4217 code. A code that is not known gets 2, as most have.
+
+    Returns:
+        int: The decimal places, to set as a Currency's `decimal_places`.
+    """
+    return next(
+        (
+            places
+            for places, codes in _ISO_4217_PLACES.items()
+            if code.upper() in codes
+        ),
+        2,
+    )
+
+
+def money_quantize(value: Decimal, places: int = None) -> Decimal:
+    """
+    Quantize a money value with MONEY_ROUNDING.
 
     Args:
         value (Decimal): The money value to quantize.
+        places (`int`, optional): The decimal places, a Currency's `decimal_places`.
+            Defaults to MONEY_SCALE.
 
     Returns:
-        Decimal: The value rounded to MONEY_SCALE decimal places.
+        Decimal: The rounded value.
     """
+    places = MONEY_SCALE if places is None else places
     with localcontext() as context:
         context.prec = TAX_PRECISION
         return Decimal(value).quantize(
-            Decimal(1).scaleb(-MONEY_SCALE), rounding=MONEY_ROUNDING
+            Decimal(1).scaleb(-places), rounding=MONEY_ROUNDING
         )
 
 
 def allocate_largest_remainder(
-    total: Decimal, raw_amounts: list, eligible: list = None
+    total: Decimal, raw_amounts: list, eligible: list = None, places: int = None
 ) -> list:
     """
     Split a quantized total into lines by the largest-remainder rule.
@@ -67,13 +99,15 @@ def allocate_largest_remainder(
         raw_amounts (list): The unrounded amounts to split.
         eligible (list, optional): Whether each line may take the
             remainder. Defaults to every line.
+        places (`int`, optional): The decimal places of the lines. Defaults to
+            MONEY_SCALE.
 
     Returns:
         list: The quantized amounts, one per raw amount, summing to total.
     """
     with localcontext() as context:
         context.prec = TAX_PRECISION
-        quantized = [money_quantize(amount) for amount in raw_amounts]
+        quantized = [money_quantize(amount, places) for amount in raw_amounts]
         if eligible is None:
             eligible = [True] * len(quantized)
         candidates = [i for i in range(len(quantized)) if eligible[i]]
@@ -107,7 +141,7 @@ def raw_tax_amount(amount: Decimal, quantity: Decimal, rate, inclusive: bool) ->
         return Decimal(rate) * gross / 100
 
 
-def line_tax_amounts_for_items(line_items: list) -> tuple:
+def line_tax_amounts_for_items(line_items: list, places: int = None) -> tuple:
     """
     The quantized tax total and per-line tax amounts for LineItem objects.
 
@@ -118,6 +152,8 @@ def line_tax_amounts_for_items(line_items: list) -> tuple:
 
     Args:
         line_items (list): The LineItem objects.
+        places (`int`, optional): The decimal places to round to. When given, the tax is
+            on each line's amount rounded to them, which is what the line posts.
 
     Returns:
         tuple: (total_tax, [tax amount per line, aligned with line_items]).
@@ -125,17 +161,22 @@ def line_tax_amounts_for_items(line_items: list) -> tuple:
     return line_tax_amounts(
         [
             (
-                line_item.amount,
-                line_item.quantity,
+                (
+                    line_item.amount
+                    if places is None
+                    else money_quantize(line_item.amount * line_item.quantity, places)
+                ),
+                line_item.quantity if places is None else Decimal(1),
                 line_item.tax.rate if line_item.tax_id else None,
                 line_item.tax_inclusive,
             )
             for line_item in line_items
-        ]
+        ],
+        places,
     )
 
 
-def line_tax_amounts(lines: list) -> tuple:
+def line_tax_amounts(lines: list, places: int = None) -> tuple:
     """
     The quantized tax total and per-line tax amounts for line items.
 
@@ -149,6 +190,7 @@ def line_tax_amounts(lines: list) -> tuple:
 
     Args:
         lines (list): The line items as (amount, quantity, rate, inclusive).
+        places (`int`, optional): The decimal places to round to. Defaults to MONEY_SCALE.
 
     Returns:
         tuple: (total_tax, [tax amount per line, aligned with lines]).
@@ -163,6 +205,6 @@ def line_tax_amounts(lines: list) -> tuple:
             )
             for amount, quantity, rate, inclusive in lines
         ]
-        total = money_quantize(sum(raw_amounts, Decimal(0)))
+        total = money_quantize(sum(raw_amounts, Decimal(0)), places)
         taxed = [rate is not None for _, _, rate, _ in lines]
-        return total, allocate_largest_remainder(total, raw_amounts, taxed)
+        return total, allocate_largest_remainder(total, raw_amounts, taxed, places)

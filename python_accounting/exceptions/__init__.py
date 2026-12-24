@@ -339,6 +339,22 @@ class YearEndError(AccountingExeption):
         super().__init__()
 
 
+class InvalidDecimalPlacesError(AccountingExeption):
+    """
+    The decimal places of a Currency are more than amounts are stored with, or not whole.
+
+    Args:
+        code (str): The code of the Currency.
+        places: The decimal places given.
+    """
+
+    def __init__(self, code, places) -> None:
+        self.message = (
+            f"The decimal places of {code} must be a whole number from 0 to 4, not {places}."
+        )
+        super().__init__()
+
+
 class PermanentRecordError(AccountingExeption):
     """
     A record kept for the audit trail cannot be changed or deleted.
