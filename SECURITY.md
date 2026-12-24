@@ -32,5 +32,9 @@ accounting session, or changing posted Ledgers in a way that
 The library does not authenticate users or decide what they may do.
 That is up to the application that uses it. Someone who can run any SQL
 on the database can change the books; `verify_ledger` is there to help
-detect it, and [issue 82](https://github.com/ekmungai/python-accounting/issues/82)
-covers a known limit.
+detect it. Unless the Ledger hashes are keyed, someone who can write to
+the database can also recompute them after a change, so `verify_ledger`
+misses it. With `keyed = true` and a salt kept outside the database,
+they can't
+([issue 82](https://github.com/ekmungai/python-accounting/issues/82);
+see Configuration in the README).

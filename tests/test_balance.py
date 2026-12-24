@@ -136,27 +136,43 @@ def test_balance_isolation(session, entity, currency):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Balance(
-                transaction_date=datetime.now() - relativedelta(years=1),
-                transaction_type=Transaction.TransactionType.CLIENT_INVOICE,
-                amount=100,
-                balance_type=Balance.BalanceType.DEBIT,
-                account_id=account.id,
-                entity_id=entity.id,
-            ),
-            Balance(
-                transaction_date=datetime.now() - relativedelta(years=1),
-                transaction_type=Transaction.TransactionType.JOURNAL_ENTRY,
-                amount=150,
-                balance_type=Balance.BalanceType.DEBIT,
-                account_id=account.id,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Balance(
+            transaction_date=datetime.now() - relativedelta(years=1),
+            transaction_type=Transaction.TransactionType.CLIENT_INVOICE,
+            amount=100,
+            balance_type=Balance.BalanceType.DEBIT,
+            account_id=account.id,
+            entity_id=entity.id,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    currency2 = Currency(name="Euros", code="EUR", entity_id=entity2.id)
+    session.add(currency2)
+    session.flush()
+    account2 = Account(
+        name="test account two",
+        account_type=Account.AccountType.BANK,
+        currency_id=currency2.id,
+        entity_id=entity2.id,
+    )
+    session.add(account2)
+    session.flush()
+    session.add(
+        Balance(
+            transaction_date=datetime.now() - relativedelta(years=1),
+            transaction_type=Transaction.TransactionType.JOURNAL_ENTRY,
+            amount=150,
+            balance_type=Balance.BalanceType.DEBIT,
+            account_id=account2.id,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     balances = session.scalars(select(Balance)).all()
 

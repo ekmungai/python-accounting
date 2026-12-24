@@ -16,8 +16,72 @@ from sqlalchemy import select, update, inspect
 from sqlalchemy.orm import Mapped
 
 from python_accounting.models import Recycled, Entity, Assignment, Ledger, User
+from python_accounting.models.ledger import check_writable_hashing
 from python_accounting.models.assignment import PENDING_EXCHANGE_DIFFERENCES
-from python_accounting.exceptions import SessionEntityError, UnsavedUserError
+from python_accounting.mixins import IsolatingMixin
+from python_accounting.exceptions import (
+    CrossEntityWriteError,
+    SessionEntityError,
+    UnsavedUserError,
+)
+
+
+def check_write_isolation(
+    session, instance, entity_itself: bool = False, require_bound: bool = False
+) -> None:
+    """
+    Refuse a write to a record of an Entity other than the session's.
+
+    Isolation confined queries to the session Entity, but a session
+    bound to one Entity could still add, edit, delete, restore,
+    destroy or erase another Entity's records. Every write path
+    checks here first. A session with no Entity yet adopts one from
+    the first record added, as before, and a session with
+    ignore_isolation set is deliberate cross-Entity administration
+    and is left alone, as its queries are. Creating a new Entity is
+    always allowed; its records are refused until the session is
+    switched to it.
+
+    Args:
+        session (Session): The accounting session doing the write.
+        instance (`DeclarativeBase`): The record being written.
+
+    Raises:
+        CrossEntityWriteError: If the record belongs to another Entity.
+    """
+    if session.info.get("ignore_isolation"):
+        return
+    session_entity = getattr(session, "entity", None)
+    if session_entity is None:
+        if require_bound:
+            raise CrossEntityWriteError(None, getattr(instance, "entity_id", None))
+        return
+    # The id comes from the identity key, so an Entity expired by a commit is not loaded
+    # again on every flush. A pending Entity has no id yet, and nothing to compare.
+    identity = inspect(session_entity).identity
+    if identity is None:
+        return
+    session_entity_id = identity[0]
+    if isinstance(instance, Entity):
+        # Adding or editing an Entity is not checked here: creating
+        # one while bound to another is how a second Entity starts,
+        # and the creation flush leaves it dirty with its new id.
+        # Deleting, restoring, destroying or erasing an Entity is
+        # checked, through entity_itself.
+        if not entity_itself:
+            return
+        with session.no_autoflush:
+            record_entity_id = instance.id
+    elif isinstance(instance, IsolatingMixin):
+        with session.no_autoflush:
+            record_entity_id = instance.entity_id
+        if record_entity_id is None:
+            related = instance.__dict__.get("entity")
+            record_entity_id = related.id if related is not None else None
+    else:
+        return
+    if record_entity_id is not None and record_entity_id != session_entity_id:
+        raise CrossEntityWriteError(session_entity_id, record_entity_id)
 
 
 class SessionOverridesMixin:
@@ -106,6 +170,7 @@ class SessionOverridesMixin:
             SessionEntityError: If the instance being deleted is the session Entity.
         """
 
+        check_write_isolation(self, instance, entity_itself=True, require_bound=True)
         if isinstance(instance, Assignment):
             instance.validate_delete(self)
             return self.erase(instance)
@@ -125,7 +190,11 @@ class SessionOverridesMixin:
             Recycled(
                 recycled_id=instance.id,
                 recycled_by_id=self.user_id,
-                entity_id=self.entity.id,
+                entity_id=(
+                    instance.id
+                    if isinstance(instance, Entity)
+                    else instance.entity_id
+                ),
             )
         )
         self.flush()
@@ -145,6 +214,7 @@ class SessionOverridesMixin:
 
         """
 
+        check_write_isolation(self, instance, entity_itself=True, require_bound=True)
         if instance.destroyed_at is not None:
             return False  # destroyed models cannot be restored
 
@@ -171,6 +241,7 @@ class SessionOverridesMixin:
 
         """
 
+        check_write_isolation(self, instance, entity_itself=True, require_bound=True)
         if hasattr(instance, "validate_delete"):
             instance.validate_delete(self)
         instance.destroyed_at = instance.updated_at = datetime.now(timezone.utc)
@@ -194,10 +265,17 @@ class SessionOverridesMixin:
         Args:
             instance (`DeclarativeBase`): The model instance.
 
+        Raises:
+            WeakHashingAlgorithmError: If a Ledger with successors is erased while the
+                configured algorithm is a weak one, before anything is changed.
+            ValueError: If a Ledger with successors is erased while the hashes are keyed
+                with a blank or the demonstration salt, before anything is changed.
+
         Returns:
             True.
 
         """
+        check_write_isolation(self, instance, entity_itself=True, require_bound=True)
         if isinstance(instance, Ledger):
             connection = self.connection()
             new_predecessor_id = instance.previous_hash_id
@@ -210,6 +288,10 @@ class SessionOverridesMixin:
                     .execution_options(ignore_isolation=True, include_deleted=True)
                 ).all()
             )
+            if successors:
+                # The successors are re-hashed below: refuse settings they can't be
+                # re-hashed with before anything is changed, not after the delete.
+                check_writable_hashing()
             # Point every Ledger linked to this one at its
             # predecessor before deleting, so the foreign key stays
             # valid. That is normally only the immediate successor,

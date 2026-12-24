@@ -810,9 +810,10 @@ files = [
 name = "mysqlclient"
 version = "2.3.2"
 description = "Python interface to MySQL"
-optional = false
+optional = true
 python-versions = ">=3.10"
 groups = ["main"]
+markers = "extra == \"mysql\""
 files = [
     {file = "mysqlclient-2.3.2-cp310-cp310-win_amd64.whl", hash = "sha256:460aa90161897396d2eb8ddf184c4142b193730d6766ce00b86d786f0ecc66fa"},
     {file = "mysqlclient-2.3.2-cp310-cp310-win_arm64.whl", hash = "sha256:e17c53c2b6e70554e68c1172a7e1afa19c235422c640502b81ba536ce98d0b4d"},
@@ -900,9 +901,10 @@ files = [
 name = "psycopg2"
 version = "2.9.13"
 description = "psycopg2 - Python-PostgreSQL Database Adapter"
-optional = false
+optional = true
 python-versions = ">=3.10"
 groups = ["main"]
+markers = "extra == \"postgres\""
 files = [
     {file = "psycopg2-2.9.13-cp310-cp310-win_amd64.whl", hash = "sha256:7d48416f6a4823ada9b33771085331b842b553df88435701bff5ddb4469905de"},
     {file = "psycopg2-2.9.13-cp311-cp311-win_amd64.whl", hash = "sha256:d16e7a5f5e400ac51ca953d42255804eff6c8a9650b1a2074f6ca6261d740382"},
@@ -1645,7 +1647,11 @@ packaging = ">=26.3"
 platformdirs = ">=4.4,<5"
 python-discovery = ">=1.9.2"
 
+[extras]
+mysql = ["mysqlclient"]
+postgres = ["psycopg2"]
+
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "b893b569a23881a020233c381f80e3918ac1cf1b634e9671d9357fce42c6e3f3"
+content-hash = "8bdeb8d402b3dd05eaee60374ac3dcb8e62ce6b2a6e1d26f1abde6736f94524f"

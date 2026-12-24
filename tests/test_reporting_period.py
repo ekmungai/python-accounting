@@ -49,22 +49,27 @@ def test_reporting_period_isolation(session, entity):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            ReportingPeriod(
-                calendar_year=year - 1,
-                period_count=2,
-                entity_id=entity.id,
-                status=ReportingPeriod.Status.ADJUSTING,
-            ),
-            ReportingPeriod(
-                calendar_year=year,
-                period_count=3,
-                entity_id=entity2.id,
-            ),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        ReportingPeriod(
+            calendar_year=year - 1,
+            period_count=2,
+            entity_id=entity.id,
+            status=ReportingPeriod.Status.ADJUSTING,
+        ),
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        ReportingPeriod(
+            calendar_year=year,
+            period_count=3,
+            entity_id=entity2.id,
+        ),
     )
     session.commit()
+    session.entity = entity
 
     reporting_periods = session.scalars(select(ReportingPeriod)).all()
 

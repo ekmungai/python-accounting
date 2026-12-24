@@ -26,12 +26,16 @@ pipx install poetry==2.5.2
 poetry install
 ```
 
-`poetry install` also installs the MySQL and PostgreSQL drivers,
-which are built from source, so a compiler and the client libraries
-of both databases are needed first. On Debian and Ubuntu:
+`poetry install` installs neither database driver: the suite runs on
+SQLite without them. The MySQL and PostgreSQL drivers are the `mysql`
+and `postgres` extras, needed only to test against a live database
+(see Tests). They are built from source, so install a compiler and the
+client library of the database first. On Debian and Ubuntu:
 
 ```bash
-apt-get install gcc pkg-config python3-dev libpq-dev default-libmysqlclient-dev
+apt-get install gcc pkg-config python3-dev libpq-dev                  # PostgreSQL
+apt-get install gcc pkg-config python3-dev default-libmysqlclient-dev # MySQL / MariaDB
+poetry install --extras "postgres mysql"  # or just the extra of the database tested
 ```
 
 ## Tests
@@ -45,7 +49,9 @@ poetry run pytest -v --cov=python_accounting --cov-report=term-missing --cov-fai
 
 To run the suite against a live MySQL or PostgreSQL database, point
 `PYTHON_ACCOUNTING_TEST_DATABASE_URL` at a scratch database first (the tables are dropped
-and recreated for every test, so never point it at real data):
+and recreated for every test, so never point it at real data). This
+needs the driver of that database: `poetry install --extras mysql` or
+`poetry install --extras postgres`.
 
 ```bash
 PYTHON_ACCOUNTING_TEST_DATABASE_URL=mysql+mysqldb://root:root@127.0.0.1:3306/accounting_test poetry run pytest -v

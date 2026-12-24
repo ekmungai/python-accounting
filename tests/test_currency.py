@@ -28,13 +28,18 @@ def test_currency_isolation(session, entity):
     session.flush()
     entity2 = session.get(Entity, entity2.id)
 
-    session.add_all(
-        [
-            Currency(name="US Dollars", code="USD", entity_id=entity.id),
-            Currency(name="Euro", code="EUR", entity_id=entity2.id),
-        ]
+    # Write isolation: each Entity's record is added while the
+    # session is bound to that Entity.
+    session.add(
+        Currency(name="US Dollars", code="USD", entity_id=entity.id),
+    )
+    session.flush()
+    session.entity = entity2
+    session.add(
+        Currency(name="Euro", code="EUR", entity_id=entity2.id),
     )
     session.commit()
+    session.entity = entity
 
     currencies = session.scalars(select(Currency)).all()
 
