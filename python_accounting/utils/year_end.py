@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, update
 
 from python_accounting.exceptions import YearEndError
 from python_accounting.models import (
@@ -181,6 +181,12 @@ class YearEnd:
         post the corrections and close it again: the Balances carried forward before are
         replaced. It flushes but does not commit.
 
+        Nothing can be posted to the period by another session from here until the
+        caller's transaction ends: a posting under way is waited for and included, a later
+        one waits and is then refused. Where the database's isolation level is REPEATABLE
+        READ, as is MySQL's default, start a new transaction before closing (commit or
+        roll back first), or the balances are read as of the transaction's start.
+
         Args:
             session (Session): The accounting session of the Entity.
             reason (`str`, optional): The reason to record with the change of status.
@@ -193,13 +199,18 @@ class YearEnd:
             list: The Balances carried forward.
         """
         session.flush()
+        self._lock(session)
         self._check_closable(session)
         self._work_out(session)
-        self._remove_carried(session)
-
-        balances = [self._balance(line) for line in self.balances]
-        session.add_all(balances)
-        session.flush()
+        session.info[CARRYING_FORWARD] = True
+        try:
+            for balance in self._next_balances(session, carried=True):
+                session.delete(balance)
+            balances = [self._balance(line) for line in self.balances]
+            session.add_all(balances)
+            session.flush()
+        finally:
+            session.info[CARRYING_FORWARD] = False
         self.period.change_status(session, ReportingPeriod.Status.CLOSED, reason)
         return balances
 
@@ -236,13 +247,25 @@ class YearEnd:
                 "would count twice. Delete them first."
             )
 
-    def _remove_carried(self, session) -> None:
-        session.info[CARRYING_FORWARD] = True
-        try:
-            for balance in self._next_balances(session, carried=True):
-                session.delete(balance)
-        finally:
-            session.info[CARRYING_FORWARD] = False
+    def _lock(self, session) -> None:
+        # Posting reads the status of its Reporting Period with a shared lock on the
+        # period's row (see Transaction.post). Locking the row here first, with a no-op
+        # UPDATE as for the Entity lock, makes the closing wait for postings under way,
+        # which are then in the balances worked out below, and makes later postings wait
+        # for the closing and then find the period closed.
+        #
+        # The id is taken from the identity key: loading an expired attribute would be
+        # this transaction's first read, and under REPEATABLE READ everything after the
+        # wait would then be read as of before it.
+        table = ReportingPeriod.__table__
+        session.connection().execute(
+            update(table)
+            .where(table.c.id == inspect(self.period).identity[0])
+            .values(calendar_year=table.c.calendar_year)
+        )
+        # Another session may have closed either period while this one waited
+        session.refresh(self.period)
+        session.refresh(self.next_period)
 
     def _balance(self, line) -> Balance:
         # The side is that of the amount, or of the reporting currency amount when only that

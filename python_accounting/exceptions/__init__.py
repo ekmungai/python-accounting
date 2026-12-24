@@ -844,6 +844,18 @@ class UnreportedAccountTypeError(AccountingExeption):
         super().__init__()
 
 
+class SessionUserEntityError(AccountingExeption):
+    """The User a session acts for must belong to the session's Entity."""
+
+    def __init__(self) -> None:
+        self.message = (
+            "The session's user belongs to another Entity. Set a User of the session's "
+            "Entity, or set ignore_isolation on the session for cross-Entity "
+            "administration."
+        )
+        super().__init__()
+
+
 class CrossEntityWriteError(AccountingExeption):
     """
     A session bound to one Entity tried to write another Entity's record.
