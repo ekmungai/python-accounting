@@ -147,6 +147,61 @@ def test_disposal(session, accounts, machine, proceeds, result):
         _dispose(session, accounts, machine, proceeds)
 
 
+def test_a_disposed_asset_is_not_depreciated(session, accounts, machine):
+    """Not for a month before the disposal that is run late, and not when it is named."""
+    depreciate(session, _month(2))
+    _dispose(session, accounts, machine, "700")
+    assert not depreciate(session, _month(3)), "March, run after the disposal in April"
+    assert not depreciate(session, _month(6), assets=[machine])
+    session.commit()
+    assert accounts["depreciation"].closing_balance(session, _month(12)) == 0
+    # What March would have charged is in the result instead: 700 less 742.86.
+    assert accounts["loss"].closing_balance(session, _month(12)) == Decimal("42.86")
+
+
+def test_a_disposal_before_depreciation_already_posted(session, accounts, machine):
+    """It would leave that depreciation on the books without its asset."""
+    depreciate(session, _month(5))
+    session.commit()
+    with pytest.raises(ValueError, match="was posted after"):
+        dispose(
+            session,
+            machine,
+            _month(3),
+            gain_account_id=accounts["gain"].id,
+            loss_account_id=accounts["loss"].id,
+        )
+    assert machine.disposed_on is None
+
+
+def test_proceeds_need_an_account(session, accounts, machine):
+    """Said before anything is posted."""
+    with pytest.raises(ValueError, match="need an Account"):
+        dispose(
+            session,
+            machine,
+            _month(4),
+            gain_account_id=accounts["gain"].id,
+            loss_account_id=accounts["loss"].id,
+            proceeds=Decimal(700),
+        )
+    assert machine.disposed_on is None
+
+
+def test_a_disposal_undone(session, accounts, machine):
+    """Reversed and marked as in use, the asset is depreciated again."""
+    depreciate(session, _month(3))
+    for journal in _dispose(session, accounts, machine, "500"):
+        journal.reverse(session, _month(4))
+    machine.disposed_on = None
+    session.commit()
+    (line,) = register(session, _month(4))
+    assert line.carrying_amount == Decimal("614.29")
+    journal = depreciate(session, _month(4))[0]
+    assert journal.amount == Decimal("128.58")  # 514.29 for four months, less 385.71
+    assert accounts["machines"].closing_balance(session, _month(4)) == 1000
+
+
 @pytest.mark.parametrize(
     "field, value, message",
     [

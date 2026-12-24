@@ -224,7 +224,9 @@ def depreciate(session, date: datetime, assets: list = None) -> list:
     Posts the depreciation up to the end of the month of a date.
 
     It posts what is missing, so a month that was skipped is caught up and running it twice
-    posts nothing the second time. It flushes but does not commit.
+    posts nothing the second time. An asset that has been disposed of is left alone, whatever
+    the date: its depreciation went off the books with it, and what was not charged by then
+    is part of the gain or loss. It flushes but does not commit.
 
     Args:
         session (Session): The accounting session.
@@ -237,6 +239,8 @@ def depreciate(session, date: datetime, assets: list = None) -> list:
     end = _end_of_month(date)
     journals = []
     for asset in _assets(session, end) if assets is None else assets:
+        if asset.disposed_on is not None:
+            continue
         charge = asset.depreciation_to(end) - asset.accumulated(session, end)
         if charge > 0:
             journals.append(
@@ -269,6 +273,9 @@ def dispose(  # pylint: disable=too-many-arguments
     Depreciate it up to the month before first. The month of disposal is not charged. It
     flushes but does not commit.
 
+    To undo a disposal, reverse its Journal Entries and set `disposed_on` back to None: the
+    asset is then in the register and depreciated again.
+
     Args:
         session (Session): The accounting session.
         asset (FixedAsset): The asset.
@@ -280,7 +287,8 @@ def dispose(  # pylint: disable=too-many-arguments
         proceeds_account_id (`int`, optional): The id of the Account that receives them.
 
     Raises:
-        ValueError: If the asset is already disposed of.
+        ValueError: If the asset is already disposed of, depreciation was posted for it
+            after the date, or there are proceeds without an Account to receive them.
 
     Returns:
         list: The Journal Entries.
@@ -288,7 +296,15 @@ def dispose(  # pylint: disable=too-many-arguments
     if asset.disposed_on is not None:
         raise ValueError(f"{asset.name} was disposed of on {asset.disposed_on:%Y-%m-%d}.")
     accumulated = asset.accumulated(session, date)
+    # Depreciation dated later would stay on the books without its asset.
+    if asset.accumulated(session, datetime.max) != accumulated:
+        raise ValueError(
+            f"Depreciation of {asset.name} was posted after {date:%Y-%m-%d}. Reverse it "
+            "first, or dispose of the asset at a later date."
+        )
     proceeds = Decimal(proceeds)
+    if proceeds > 0 and proceeds_account_id is None:
+        raise ValueError("The proceeds need an Account to receive them.")
     result = proceeds - (asset.cost - accumulated)
 
     # Everything goes against the asset Account. The cashflow statement then sees the
