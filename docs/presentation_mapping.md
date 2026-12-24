@@ -10,7 +10,7 @@ this page.
 
 From 2027, IFRS 18 Presentation and Disclosure in Financial Statements
 replaces IAS 1. The mapping below is to IAS 1 as it stands for periods
-before that change.
+before that change, and to IFRS 18 where the section says so.
 
 ## The complete set
 
@@ -22,9 +22,9 @@ ASC 205-10-45-1 lists the equivalent US GAAP set: statement of
 financial position, statement of earnings, statement of comprehensive
 income, statement of cash flows, and statement of changes in equity.
 
-Met: the library produces four of the statements. `BalanceSheet`,
-`IncomeStatement`, `CashflowStatement`, and
-`StatementOfChangesInEquity` each take a period and print in the
+Met: the library produces these statements. `BalanceSheet`,
+`IncomeStatement`, `StatementOfComprehensiveIncome`,
+`CashflowStatement`, and `StatementOfChangesInEquity` each take a period and print in the
 presentation described below.
 
 Gap: there is no comparative column. Any prior period can be re-run
@@ -66,13 +66,30 @@ expenses (`DIRECT_EXPENSE`, `OVERHEAD_EXPENSE`, `OTHER_EXPENSE`), and
 net profit. The labels are configuration, so a deployment can rename
 a section without touching code.
 
-Gap: the library has no other comprehensive income. Under US GAAP
-that is inside the scope exception at ASC 220-10-15: an entity with no
-items of other comprehensive income has nothing for ASC 220 to
-present. Under IFRS the statement produced is profit or loss only,
-where IAS 1.10(b) asks for profit or loss and other comprehensive
-income, so an entity with OCI items reports them outside this
-library.
+Met: `StatementOfComprehensiveIncome` adds other comprehensive income
+to profit (IAS 1.10(b), IFRS 18.12(b)), in the two groups IAS 1.82A
+asks for: items that will not be reclassified to profit or loss and
+items that may be. Under US GAAP an entity with no such items has
+nothing for ASC 220 to present (ASC 220-10-15).
+
+## IFRS 18: `StatementOfProfitOrLoss`
+
+Met: income and expenses are in the operating, investing, financing,
+income taxes and discontinued operations categories (IFRS 18.47), with
+operating profit, profit before financing and income taxes, and profit
+as subtotals (IFRS 18.69). An account is operating unless its
+`statement_category` says otherwise (IFRS 18.52). The cash flow
+statement with `ifrs_18=True` follows the amended IAS 7: it starts from
+operating profit, and interest and dividends have fixed sections
+(IAS 7.33A, 7.34A).
+
+Gap: exchange differences are all posted to one account, so they are in
+one category, where IFRS 18.B65 puts each with the item it comes from.
+
+Left to the preparer: which category an account belongs in, above all
+for an entity whose main business is investing or lending
+(IFRS 18.49), and the note on management-defined performance measures
+(IFRS 18.117).
 
 ## Statement of changes in equity: `StatementOfChangesInEquity`
 

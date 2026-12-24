@@ -33,6 +33,15 @@ def _signed(session):
     return func.sum(case((Ledger.entry_type == debit, amount), else_=-amount))
 
 
+def _sides(post, folio) -> tuple:
+    return (
+        post.c.account_type,
+        post.c.statement_category,
+        folio.c.account_type,
+        folio.c.statement_category,
+    )
+
+
 def _in_period(query, session, start_date, end_date):
     return (
         query.where(Ledger.entity_id == session.entity.id)
@@ -41,28 +50,43 @@ def _in_period(query, session, start_date, end_date):
     )
 
 
-def pairs(session, start_date, end_date) -> dict:
+def _totals(rows, group) -> dict:
+    """Adds up rows of the type and category of the two sides, by their groups."""
+    totals = defaultdict(int)
+    for *sides, amount in rows:
+        first, first_category, second, second_category = (
+            side.name if side is not None else None for side in sides
+        )
+        totals[
+            group(first, first_category), group(second, second_category)
+        ] += amount
+    return totals
+
+
+def pairs(session, start_date, end_date, group) -> dict:
     """
-    What the Account types moved against each other in the period.
+    What groups of Accounts moved against each other in the period.
 
     Args:
         session (Session): The accounting session.
         start_date (datetime): The earliest transaction date to include.
         end_date (datetime): The latest transaction date to include.
+        group (function): Gives the group of an Account, a string, from the names of its
+            type and its statement category (None if it has none).
 
     Returns:
-        dict: The amount debited (negative if credited) to the first Account type with the
-        second on the other side, by the names of the two. Each pair is there once.
+        dict: The amount debited (negative if credited) to the first group with the second
+        on the other side, by the two groups. Each pair is there once.
     """
     # The tables rather than the models, whose recyclable rows are not needed here.
     post, folio = Account.__table__.alias(), Account.__table__.alias()
     rows = session.execute(
         _in_period(
-            select(post.c.account_type, folio.c.account_type, _signed(session))
+            select(*_sides(post, folio), _signed(session))
             .select_from(Ledger)
             .join(post, post.c.id == Ledger.post_account_id)
             .join(folio, folio.c.id == Ledger.folio_account_id)
-            .group_by(post.c.account_type, folio.c.account_type),
+            .group_by(*_sides(post, folio)),
             session,
             start_date,
             end_date,
@@ -70,10 +94,41 @@ def pairs(session, start_date, end_date) -> dict:
     )
     # The other direction has the same amount with the opposite sign.
     return {
-        (first.name, second.name): amount
-        for first, second, amount in rows
-        if first.name <= second.name and amount
+        (first, second): amount
+        for (first, second), amount in _totals(rows, group).items()
+        if first <= second and amount
     }
+
+
+def movements_outside_equity(session, start_date, end_date) -> dict:
+    """
+    What Equity Accounts moved against Accounts of other types in the period.
+
+    Args:
+        session (Session): The accounting session.
+        start_date (datetime): The earliest transaction date to include.
+        end_date (datetime): The latest transaction date to include.
+
+    Returns:
+        dict: The amount debited (negative if credited), by Account id.
+    """
+    post, folio = Account.__table__.alias(), Account.__table__.alias()
+    equity = Account.AccountType.EQUITY
+    return dict(
+        session.execute(
+            _in_period(
+                select(Ledger.post_account_id, _signed(session))
+                .join(post, post.c.id == Ledger.post_account_id)
+                .join(folio, folio.c.id == Ledger.folio_account_id)
+                .where(post.c.account_type == equity)
+                .where(folio.c.account_type != equity)
+                .group_by(Ledger.post_account_id),
+                session,
+                start_date,
+                end_date,
+            )
+        ).all()
+    )
 
 
 def exchange_on_cash(session, start_date, end_date) -> Decimal:
@@ -109,20 +164,19 @@ def exchange_on_cash(session, start_date, end_date) -> Decimal:
     )
 
 
-def _lines(session, transaction_ids) -> dict:
+def _lines(session, transaction_ids, group) -> dict:
     """
-    What was debited to each Account of the Transactions, by the Account types of the two
-    sides. In the Transactions' own currencies, as Assignments are.
+    What was debited to each Account of the Transactions, by the groups of the two sides.
+    In the Transactions' own currencies, as Assignments are.
     """
     post, folio = Account.__table__.alias(), Account.__table__.alias()
     debit = Balance.BalanceType.DEBIT
-    lines = defaultdict(dict)
-    for transaction_id, account_id, first, second, amount in session.execute(
+    rows = defaultdict(list)
+    for transaction_id, account_id, *row in session.execute(
         select(
             Ledger.transaction_id,
             Ledger.post_account_id,
-            post.c.account_type,
-            folio.c.account_type,
+            *_sides(post, folio),
             func.sum(
                 case((Ledger.entry_type == debit, Ledger.amount), else_=-Ledger.amount)
             ),
@@ -132,18 +186,15 @@ def _lines(session, transaction_ids) -> dict:
         .where(Ledger.entity_id == session.entity.id)
         .where(Ledger.transaction_id.in_(transaction_ids))
         .group_by(
-            Ledger.transaction_id,
-            Ledger.post_account_id,
-            post.c.account_type,
-            folio.c.account_type,
+            Ledger.transaction_id, Ledger.post_account_id, *_sides(post, folio)
         )
     ):
-        lines[transaction_id, account_id][first.name, second.name] = amount
-    return lines
+        rows[transaction_id, account_id].append(row)
+    return {key: _totals(value, group) for key, value in rows.items()}
 
 
 def settled_pairs(  # pylint: disable=too-many-locals
-    session, start_date, end_date
+    session, start_date, end_date, group
 ) -> tuple:
     """
     What the payments and receipts of the period settled, by what was bought or sold.
@@ -157,11 +208,12 @@ def settled_pairs(  # pylint: disable=too-many-locals
         session (Session): The accounting session.
         start_date (datetime): The earliest transaction date of the payments and receipts.
         end_date (datetime): The latest transaction date, and Assignment date.
+        group (function): Gives the group of an Account, as for `pairs`.
 
     Returns:
-        tuple: The amount, by the names of the Account type of the supplier or client and
-        the one on the other side of the Transaction that was settled, a payment negative;
-        and the same for only the Transactions that are themselves dated in the period.
+        tuple: The amount, by the group of the supplier or client and the one on the other
+        side of the Transaction that was settled, a payment negative; and the same for only
+        the Transactions that are themselves dated in the period.
     """
     settling, assigned = aliased(Transaction, flat=True), aliased(Transaction, flat=True)
     assignments = session.execute(
@@ -187,14 +239,15 @@ def settled_pairs(  # pylint: disable=too-many-locals
     lines = _lines(
         session,
         {row[0] for row in assignments} | {row[2] for row in assignments},
+        group,
     )
     cash = Account.AccountType.BANK.name
     local = session.entity.currency_id is not None
     settled, in_period = defaultdict(Decimal), defaultdict(Decimal)
     for assigned_id, amount, settling_id, account_id, rate, recent in assignments:
-        shares = lines[assigned_id, account_id]
+        shares = lines.get((assigned_id, account_id), {})
         total = sum(shares.values())
-        paid = lines[settling_id, account_id]
+        paid = lines.get((settling_id, account_id), {})
         paid_total = sum(paid.values())
         if not total or not paid_total:
             continue

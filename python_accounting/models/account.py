@@ -26,12 +26,18 @@ from python_accounting.exceptions import (
     PostedRecordError,
     MixedCurrencyError,
     ForeignCurrencyAccountError,
+    InvalidStatementCategoryError,
 )
 from python_accounting.utils.dates import get_dates
 from python_accounting.utils.rounding import money_quantize
 
 account_type_enum = StrEnum(
     "AccountType", {k: v["label"] for k, v in config.accounts["types"].items()}
+)
+
+
+statement_category_enum = StrEnum(
+    "StatementCategory", dict(config.accounts["statement_categories"])
 )
 
 
@@ -44,6 +50,10 @@ class Account(IsolatingMixin, Recyclable):
     present the primary financial statements consistent with US GAAP
     (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7); see
     docs/presentation_mapping.md."""
+
+    StatementCategory = statement_category_enum
+    """(StrEnum): The categories of IFRS 18 for income and expenses, and the two parts of
+    other comprehensive income."""
 
     # Account Types that can be used in Purchasing Transactions
     purchasables = [
@@ -73,6 +83,17 @@ class Account(IsolatingMixin, Recyclable):
     (`bool`, optional): Whether the Account holds monetary items, which are retranslated
     at the closing rate when it is in a foreign Currency (IAS 21.23). None, the default,
     takes it from the Account type: see `[accounts.monetary]` in config.toml.
+    """
+    statement_category: Mapped[StrEnum] = mapped_column(
+        Enum(StatementCategory, native_enum=False, length=50), nullable=True
+    )
+    """
+    (`StatementCategory`, optional): Where the statements of IFRS 18 present the Account. An
+    income statement Account is operating unless it says otherwise (IFRS 18.52): set
+    INVESTING for interest received, FINANCING for interest on loans, INCOME_TAXES for income
+    tax. An Equity Account that holds other comprehensive income, such as a revaluation
+    surplus, has one of the two OCI categories. It only affects presentation, so it can be
+    changed at any time.
     """
     category_id: Mapped[int] = mapped_column(ForeignKey("category.id"), nullable=True)
     """(`int`, optional): The id of the Category model to which the Account belongs."""
@@ -709,6 +730,8 @@ class Account(IsolatingMixin, Recyclable):
             ForeignCurrencyAccountError: If the Account is being created in
                 a currency other than the Entity's reporting currency while
                 the Entity is not multi-currency.
+            InvalidStatementCategoryError: If the statement category is not one for the
+                type of the Account.
             PostedRecordError: If the account type or currency is changed after
                 Transactions were posted to the Account or it was given a Balance.
 
@@ -726,6 +749,8 @@ class Account(IsolatingMixin, Recyclable):
         )
         if changed and self._is_used(session):
             raise PostedRecordError("Account", changed)
+
+        self._check_statement_category()
 
         self.name = self.name.title()
         if (
@@ -765,6 +790,28 @@ class Account(IsolatingMixin, Recyclable):
                 raise InvalidCategoryAccountTypeError(
                     self.account_type.value, category.category_account_type.value
                 )
+
+    def _check_statement_category(self) -> None:
+        if self.statement_category is None:
+            return
+        income = {
+            account_type
+            for section in config.reports["income_statement"]["sections"].values()
+            for account_type in section["account_types"]
+        }
+        allowed = [
+            category
+            for category in self.StatementCategory
+            if (
+                self.account_type == self.AccountType.EQUITY
+                if category.name.startswith("OCI")
+                else self.account_type.name in income
+            )
+        ]
+        if self.statement_category not in allowed:
+            raise InvalidStatementCategoryError(
+                self.statement_category, self.account_type, allowed
+            )
 
     def _is_used(self, session) -> bool:
         """Whether the Account has any Ledgers or opening Balances, in any period."""

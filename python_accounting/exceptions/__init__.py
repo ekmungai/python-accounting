@@ -844,6 +844,24 @@ class UnreportedAccountTypeError(AccountingExeption):
         super().__init__()
 
 
+class InvalidStatementCategoryError(AccountingExeption):
+    """
+    The statement category of an Account is not one for its type.
+
+    Args:
+        category (Account.StatementCategory): The category given.
+        account_type (Account.AccountType): The type of the Account.
+        allowed (list): The categories an Account of that type can have.
+    """
+
+    def __init__(self, category, account_type, allowed) -> None:
+        self.message = f"{account_type} Accounts cannot be in the category '{category}'"
+        self.message += (
+            f", only in one of: {', '.join(allowed)}." if allowed else ", or in any other."
+        )
+        super().__init__()
+
+
 class SessionUserEntityError(AccountingExeption):
     """The User a session acts for must belong to the session's Entity."""
 

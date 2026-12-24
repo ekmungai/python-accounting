@@ -5,7 +5,7 @@ Python Accounting
 
 Python Accounting is a Double Entry Bookkeeping python library.
 Unlike other similar libraries, Python Accounting focuses on the generation of Financial Reports:
-it produces the primary financial statements in a presentation consistent with US GAAP (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7).
+it produces the primary financial statements in a presentation consistent with US GAAP (ASC 205, 210, 220, 230, 505) and IFRS (IAS 1, IAS 7 and IFRS 18).
 See `docs/presentation_mapping.md` for how each statement maps to the standards, what is
 still missing, and what is left to the preparer.
 
@@ -656,6 +656,10 @@ print(sale.created_by, sale.posted_by)
 ```
 
 Transactions keep who recorded and who posted them, deleted records who deleted, restored and destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of `record.history[-1]`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. It can be one loaded by another session, such as the one that signed it in, and it must belong to the session's Entity unless the session has `ignore_isolation` set. These records follow the session only: a User set on a Transaction by hand is replaced. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
+
+### IFRS 18
+
+From 2027, IFRS requires operating profit and profit before financing and income taxes as subtotals. Set `statement_category` on the Accounts for interest, income tax and the like, and use `StatementOfProfitOrLoss`, `StatementOfComprehensiveIncome` and `CashflowStatement(session, ifrs_18=True)`. The `IncomeStatement` stays as it is, for the IFRS for SMEs and US GAAP. See [the docs](https://github.com/ekmungai/python-accounting/blob/main/docs/ifrs_18.md).
 
 ### Reports as data
 

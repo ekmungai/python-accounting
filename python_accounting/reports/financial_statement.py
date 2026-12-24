@@ -140,6 +140,25 @@ class FinancialStatement:
 
         self.balances.update({"debit": 0, "credit": 0})
 
+    def _add(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, section, label, amount, account, category
+    ) -> None:
+        """Adds an Account's amount to a line of a section."""
+        category_id, category = category
+        self.totals[section] += amount
+        self.balances[section][label] = self.balances[section].get(label, 0) + amount
+        line = (
+            self.accounts[section]
+            .setdefault(label, {})
+            .setdefault(
+                category_id,
+                {**category, "total": 0, "accounts": [], "amounts": []},
+            )
+        )
+        line["total"] += amount
+        line["accounts"].append(account)
+        line["amounts"].append((account, amount))
+
     def _refuse_unreported_types(self, *reports) -> None:
         """
         Refuse to leave out an Account type that has a balance.
@@ -299,18 +318,26 @@ class FinancialStatement:
         self.width = max(len(period), 45)
         return f"""\n{self.session.entity.name.center(self.width)}\n{self.title.center(self.width)}\n{period.center(self.width)}"""
 
-    def _print_section(self, section, factor=1) -> str:
-        content = f"\n{section.value}"
+    def _print_section(self, section, factor=1, lines=None) -> str:
+        if lines is None:
+            lines = self.balances[section.name]
+        return f"\n{section.value}{self._print_lines(lines, factor)}"
 
-        for account_type, balance in self.balances[section.name].items():
-            label = f"\n{self.indent}{account_type}"
-            content += f"{label}{balance * factor:>{self.width - len(label) + 1}}"
+    def _print_lines(self, lines, factor=1) -> str:
+        content = ""
+        for line, balance in lines.items():
+            label = f"\n{self.indent}{line}"
+            content += f"{label}{self._aligned(balance * factor, len(label) - 1)}"
         return content
 
+    def _aligned(self, amount, used: int) -> str:
+        """An amount at the right of a line that has `used` characters, after a space."""
+        return f" {amount:>{max(self.width - used - 1, 1)}}"
+
     def _print_result(self, result, grandtotal=False, factor=1) -> str:
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{f"{self.result_amounts[result.name] * factor:>{self.width - len(result)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{self._aligned(self.result_amounts[result.name] * factor, len(result))}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
 
     # pylint: disable=trailing-whitespace
     def _print_total(self, section, factor=1, grandtotal=False) -> str:
         label = f"Total {section.value}"
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{label}{f"{self.totals[section.name] * factor:>{self.width - len(label)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return f"""{f"{self.subtotal:>{self.width}}"}\n{label}{self._aligned(self.totals[section.name] * factor, len(label))}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""

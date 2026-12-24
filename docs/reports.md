@@ -14,6 +14,8 @@ The goal of any Accounting system is to summarize the Transactions that have occ
 ```
 ```{include} income_statement.md
 ```
+```{include} ifrs_18.md
+```
 ```{include} balance_sheet.md
 ```
 ```{include} statement_of_changes_in_equity.md
