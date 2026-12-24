@@ -248,6 +248,9 @@ class CashflowStatement(FinancialStatement):
             *config.reports[self.config]["sub_sections"]["PROVISIONS"]["account_types"],
         }
 
+        settled, settled_in_period = settled_pairs(
+            self.session, self.start_date, self.end_date, self._group
+        )
         adjustments = defaultdict(int)
         self.non_cash = []
         for (post, folio), amount in sorted(
@@ -258,20 +261,25 @@ class CashflowStatement(FinancialStatement):
             # Both sides are in the movements, with opposite signs.
             adjustments[owners[post]] += amount
             adjustments[owners[folio]] -= amount
-            if not undisclosed & {post, folio}:
-                debit, credit = (post, folio) if amount > 0 else (folio, post)
+            if undisclosed & {post, folio}:
+                continue
+            # What was paid for within the period did move cash, and is in its section.
+            without_cash = abs(amount) - sum(
+                abs(settled_in_period.get(pair, 0))
+                for pair in ((post, folio), (folio, post))
+            )
+            if without_cash > 0:
+                sides = (post, folio) if amount > 0 else (folio, post)
                 self.non_cash.append(
                     {
-                        "debit": Account.AccountType[debit].value,
-                        "credit": Account.AccountType[credit].value,
-                        "amount": abs(amount),
+                        "debit": Account.AccountType[sides[0]].value,
+                        "credit": Account.AccountType[sides[1]].value,
+                        "amount": without_cash,
                     }
                 )
 
         # Settling such a Transaction is when its cash moves.
-        for (post, folio), amount in settled_pairs(
-            self.session, self.start_date, self.end_date, self._group
-        ).items():
+        for (post, folio), amount in settled.items():
             if folio in outside:
                 adjustments[owners[post]] -= amount
                 adjustments[owners[folio]] += amount

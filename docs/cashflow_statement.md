@@ -62,7 +62,7 @@ Investing and Financing without Cash
 ### Movements without cash
 Only movements of Bank Accounts are cash flows. Investing and financing that did not involve one is left out of the sections and listed at the end, and under `non_cash` (IAS 7.43):
 
-- **Bought or sold on credit.** Equipment on a Supplier Bill is not a cash flow. The payment is, as investing, once it is assigned to the bill. A payment that is not assigned stays in operating, under Payables, as there is nothing to tell what it paid for.
+- **Bought or sold on credit.** Equipment on a Supplier Bill is not a cash flow. The payment is, as investing, once it is assigned to the bill. A payment that is not assigned stays in operating, under Payables, as there is nothing to tell what it paid for. A Journal Entry assigned to the bill counts for the part of it that came from a Bank Account. What is paid within the period is not listed as without cash: only the part still owed at its end is.
 - **Bought with a loan**, or a loan converted to equity: neither is a cash flow.
 - **Profit and losses without cash**, such as the loss on an asset written off or interest added to a loan, are added back to net profit as Non-cash Items.
 - **Moved to another type**, such as the part of a loan due within a year, moved from Non Current Liability to Current Liability. Its repayment then shows under Current Liabilities, in operating. Keep the loan in one Account if the repayment should be financing.

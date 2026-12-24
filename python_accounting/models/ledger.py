@@ -440,6 +440,10 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         else:
             Ledger._post_simple(session, transaction)
         session.flush()
+        # The Ledgers are added by id, so the Transaction's own list may have been loaded
+        # empty before this. A commit would expire it, but not every session expires on
+        # commit (get_async_session), and is_posted has to be right before the commit too.
+        session.expire(transaction, ["ledgers"])
 
     @staticmethod
     def post_reversal(session, transaction: Transaction, reversal: Transaction) -> None:
