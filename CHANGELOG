@@ -8,8 +8,10 @@
   Item to it by id (`PostedTransactionError`); the account type or
   currency of an Account that has Ledgers or opening Balances, and
   the rate or Account of a posted Tax (`PostedRecordError`; add
-  another Tax for a new rate); and adding, changing or deleting a
-  Balance in a closed Reporting Period (`ClosedReportingPeriodError`).
+  another Tax for a new rate); and adding, changing, deleting or
+  restoring a Balance in a closed Reporting Period
+  (`ClosedReportingPeriodError`). A deleted Balance counts as use of
+  its Account, as it can be restored.
 - `session.delete` and `session.destroy` refuse a Ledger with
   `PostedTransactionError`, as one side of an entry would be left
   without the other. `session.destroy` refuses whatever
@@ -55,6 +57,13 @@
 
 - A compound Journal Entry can have any number of Line Items. Posting
   one with more than about 300 used to raise `RecursionError`.
+- An Entity loaded in a new session loads its Reporting Period and
+  Currency again. Since 3.0.0, an Entity loaded before the session had
+  one, as `get_session(engine, entity_id=...)` and setting
+  `session.entity` both do, had `reporting_period` and `currency` of
+  None, so an opening Balance could not be added. Statements that
+  select an Entity with other models stay confined to the session's
+  Entity.
 
 ### Upgrading
 
