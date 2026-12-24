@@ -79,6 +79,13 @@ session.commit()
 ```
 The session stays open for the rest of this guide. In an application, close it when you're done, for example by using `with get_session(engine) as session:` around the work.
 
+A session belongs to one Entity. It takes the Entity of the first record added to it. When a later session starts with a query or a report, as a web request often does, say which Entity it is for:
+
+```python
+with get_session(engine, entity_id=entity.id) as session:
+    ... # queries and reports only see this Entity
+```
+
 The caller owns the transaction: the library never commits the session. Posting a Transaction, deleting, restoring or destroying a record, and running the reporting-period repair all flush but do not commit, so commit explicitly when your unit of work is complete — and a failure part-way through leaves nothing committed.
 
 An Entity reports in one currency unless `multi_currency` is set on it. While it is not set, creating an Account in a currency other than the reporting currency is refused, and the reports refuse to add accounts in different currencies together. There is no conversion: amounts in another currency belong to an Entity that reports in that currency, or to a multi-currency Entity whose reports still refuse mixed sums.
