@@ -1,4 +1,4 @@
-## Unreleased
+## 3.1.0 - 2026-12-24
 
 ### Breaking changes
 
@@ -66,6 +66,18 @@
   set, and correct the ones that are wrong.
 - A compound Journal Entry can have any number of Line Items. Posting
   one with more than about 300 used to raise `RecursionError`.
+
+### Upgrading
+
+- Reversals need a new column on `transaction`, closing a year needs
+  one on `balance`, and `create_all` creates the new
+  `period_status_change` table. The README's Configuration section
+  has the SQL.
+
+## 3.0.1 - 2026-12-24
+
+### Fixes
+
 - An Entity loaded in a new session loads its Reporting Period and
   Currency again. Since 3.0.0, an Entity loaded before the session had
   one, as `get_session(engine, entity_id=...)` and setting
@@ -73,12 +85,6 @@
   None, so an opening Balance could not be added. Statements that
   select an Entity with other models stay confined to the session's
   Entity.
-
-### Upgrading
-
-- Reversals need a new column on `transaction`, and `create_all`
-  creates the new `period_status_change` table. The README's
-  Configuration section has the SQL.
 
 ## 3.0.0 - 2026-12-24
 
