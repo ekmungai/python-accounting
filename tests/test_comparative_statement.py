@@ -22,6 +22,7 @@ from python_accounting.reports import (
     StatementOfProfitOrLoss,
     TrialBalance,
 )
+from python_accounting.reports.comparative_statement import _year_before
 from python_accounting.transactions import CashPurchase, CashSale, JournalEntry
 from python_accounting.utils.year_end import YearEnd
 from tests.test_exchange_rates import _account, _document
@@ -106,6 +107,20 @@ def test_the_end_of_february(session):
     last = statement.reports[1].end_date
     assert (last.month, last.day) == (2, 29 if LAST_YEAR % 4 == 0 else 28)
     assert _amounts(statement)["Net Profit"] == [250, 100]
+
+
+@pytest.mark.parametrize(
+    "date, earlier",
+    [
+        ((2025, 2, 28), (2024, 2, 29)),
+        ((2024, 2, 29), (2023, 2, 28)),
+        ((2025, 2, 27), (2024, 2, 27)),
+        ((2025, 6, 30), (2024, 6, 30)),
+    ],
+)
+def test_the_end_of_february_around_a_leap_year(date, earlier):
+    """In whatever year the tests run: the last day of February is compared with the last."""
+    assert _year_before(datetime(*date, 23, 59)) == datetime(*earlier, 23, 59)
 
 
 @pytest.mark.usefixtures("books")
