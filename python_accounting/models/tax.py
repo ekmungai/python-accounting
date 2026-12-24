@@ -12,7 +12,7 @@ Represents a Tax that is applied to the Line Item of a Transaction.
 
 from decimal import Decimal
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, ForeignKey, func
+from sqlalchemy import String, ForeignKey, func, select
 from sqlalchemy.types import DECIMAL
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.models import Recyclable, Account
@@ -22,6 +22,7 @@ from python_accounting.exceptions import (
     InvalidTaxAccountError,
     HangingTransactionsError,
     FloatAmountError,
+    PostedRecordError,
 )
 
 
@@ -61,6 +62,8 @@ class Tax(IsolatingMixin, Recyclable):
             MissingTaxAccountError: If the Tax rate is greater than 0 and the Tax Account is not set.
             InvalidTaxAccountError: If the Tax Account type is not Control.
             FloatAmountError: If the Tax rate is a float.
+            PostedRecordError: If the rate or Account is changed after Transactions with the
+                Tax were posted. Add another Tax for a new rate.
 
         A zero rated Tax has no amounts to post, so its Account is cleared and need not be set.
 
@@ -72,6 +75,10 @@ class Tax(IsolatingMixin, Recyclable):
         # naming the field, rather than being coerced silently.
         if isinstance(self.rate, float):
             raise FloatAmountError(self.__class__.__name__, "rate")
+
+        changed = self.changed_fields(session, "rate", "account_id", "entity_id")
+        if changed and self._is_posted(session):
+            raise PostedRecordError("Tax", changed)
 
         if self.rate == 0:
             self.account_id = None
@@ -88,6 +95,21 @@ class Tax(IsolatingMixin, Recyclable):
             != Account.AccountType.CONTROL
         ):
             raise InvalidTaxAccountError
+
+    def _is_posted(self, session) -> bool:
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Ledger,
+        )
+
+        return (
+            session.scalars(
+                select(Ledger.id)
+                .where(Ledger.tax_id == self.id)
+                .limit(1)
+                .execution_options(ignore_isolation=True, include_deleted=True)
+            ).first()
+            is not None
+        )
 
     def validate_delete(self, session) -> None:
         # pylint: disable=line-too-long

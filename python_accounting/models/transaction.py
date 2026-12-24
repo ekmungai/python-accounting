@@ -38,6 +38,7 @@ from python_accounting.exceptions import (
     FloatAmountError,
     InvalidExchangeRateError,
     TransactionCurrencyError,
+    UnavailableAccountError,
 )
 from python_accounting.models.base import amount_type, rate_type
 from python_accounting.models import Recyclable, Account, ReportingPeriod, LineItem
@@ -371,7 +372,9 @@ class Transaction(IsolatingMixin, Recyclable):
 
         session.flush()
         self._check_not_posted(session)
-        self._check_currencies(session)
+        # The flush validates only what has changed. The Reporting Period may have closed,
+        # or a Line Item changed, since the Transaction was last saved.
+        self.validate(session)
         if self.exchange_rate is None:
             self.exchange_rate = ExchangeRate.get_rate(
                 session,
@@ -435,6 +438,8 @@ class Transaction(IsolatingMixin, Recyclable):
             InvalidTransactionTypeError: If the Transaction type is being modified.
             RedundantTransactionError: If the Transaction main Account is also one of its
                 Line Items Accounts.
+            UnavailableAccountError: If the Account or Tax of a Line Item belongs to another
+                Entity or is deleted.
 
         Returns:
             None
@@ -479,6 +484,7 @@ class Transaction(IsolatingMixin, Recyclable):
         for line_item in self.line_items:
             if line_item.account_id == self.account_id:
                 raise RedundantTransactionError(line_item)
+        self._check_line_items(session)
         self._check_currencies(session)
 
     def _in_reporting_currency(self, session) -> bool:
@@ -518,6 +524,28 @@ class Transaction(IsolatingMixin, Recyclable):
                 )
         elif self.exchange_rate is not None and Decimal(self.exchange_rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")
+
+    def _check_line_items(self, session) -> None:
+        """Every Line Item is on an Account, and with a Tax, of the Transaction's Entity."""
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Tax,
+        )
+
+        def check(model, ids):
+            ids = {id_ for id_ in ids if id_ is not None}
+            if not ids:
+                return
+            available = session.scalars(
+                select(model.id)
+                .where(model.id.in_(ids))
+                .where(model.entity_id == self.entity_id)
+                .execution_options(ignore_isolation=True)
+            )
+            if missing := ids.difference(available):
+                raise UnavailableAccountError(model.__name__, sorted(missing))
+
+        check(Account, [line_item.account_id for line_item in self.line_items])
+        check(Tax, [line_item.tax_id for line_item in self.line_items])
 
     def _check_currencies(self, session) -> None:
         """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.

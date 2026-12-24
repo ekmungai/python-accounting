@@ -311,11 +311,47 @@ class RedundantTransactionError(AccountingExeption):
         super().__init__()
 
 
+class PostedRecordError(AccountingExeption):
+    """
+    A record used by posted Transactions or opening Balances cannot be changed in a way
+    that alters what they report.
+
+    Args:
+        model (str): The name of the model being changed.
+        fields (list): The fields that cannot be changed.
+    """
+
+    def __init__(self, model, fields) -> None:
+        self.message = (
+            f"The {', '.join(fields)} of the {model} cannot be changed because posted "
+            "Transactions or opening Balances use it."
+        )
+        super().__init__()
+
+
 class SessionEntityError(AccountingExeption):
     """The Session Entity should not be deleted."""
 
     def __init__(self) -> None:
         self.message = "Cannot delete the session Entity."
+        super().__init__()
+
+
+class UnavailableAccountError(AccountingExeption):
+    """
+    The Accounts and Taxes of a Transaction's Line Items must belong to its Entity and not
+    be deleted.
+
+    Args:
+        model (str): The name of the model that is not available.
+        ids (list): The ids that are not available to the Transaction.
+    """
+
+    def __init__(self, model, ids) -> None:
+        self.message = (
+            f"No {model} with id {', '.join(map(str, ids))} is available to the "
+            "Transaction's Entity."
+        )
         super().__init__()
 
 

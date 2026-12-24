@@ -186,11 +186,16 @@ class SessionOverridesMixin:
         Returns:
             True if successful, else False.
 
+        Raises:
+            Whatever restoring the instance would, if it cannot be restored.
+
         """
 
         check_write_isolation(self, instance, entity_itself=True, require_bound=True)
         if instance.destroyed_at is not None:
             return False  # destroyed models cannot be restored
+        if hasattr(instance, "validate_restore"):
+            instance.validate_restore(self)
 
         recycled = instance.history[-1]
         instance.deleted_at = None
@@ -210,9 +215,14 @@ class SessionOverridesMixin:
         Returns:
             True.
 
+        Raises:
+            Whatever deleting the instance would, if it cannot be deleted.
+
         """
 
         check_write_isolation(self, instance, entity_itself=True, require_bound=True)
+        if hasattr(instance, "validate_delete"):
+            instance.validate_delete(self)
         instance.destroyed_at = instance.updated_at = datetime.now(timezone.utc)
         self.flush()
         return True

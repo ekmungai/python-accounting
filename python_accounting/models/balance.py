@@ -23,6 +23,7 @@ from python_accounting.models import (
     Transaction,
 )
 from python_accounting.exceptions import (
+    ClosedReportingPeriodError,
     InvalidBalanceAccountError,
     InvalidBalanceTransactionError,
     NegativeValueError,
@@ -195,6 +196,63 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                 Decimal(self.amount) * Decimal(self.exchange_rate)
             )
 
+    def _check_period_open(self, session, reporting_period) -> None:
+        periods = [reporting_period]
+        if self.id is not None:
+            if not self.changed_fields(
+                session,
+                "amount",
+                "exchange_rate",
+                "balance_type",
+                "transaction_date",
+                "transaction_type",
+                "account_id",
+                "reporting_period_id",
+                "entity_id",
+            ):
+                return
+            periods.append(
+                session.get(
+                    ReportingPeriod, self.stored_value(session, "reporting_period_id")
+                )
+            )
+        for period in periods:
+            if period.status == ReportingPeriod.Status.CLOSED:
+                raise ClosedReportingPeriodError(period)
+
+    def validate_delete(self, session) -> None:
+        """
+        Validates if the Balance can be deleted.
+
+        Args:
+            session (Session): The accounting session to which the Balance belongs.
+
+        Raises:
+            ClosedReportingPeriodError: If the Balance's Reporting Period is closed.
+
+        Returns:
+            None
+        """
+        period = session.get(ReportingPeriod, self.reporting_period_id)
+        if period.status == ReportingPeriod.Status.CLOSED:
+            raise ClosedReportingPeriodError(period)
+
+    def validate_restore(self, session) -> None:
+        """
+        Validates if the Balance can be restored: a closed Reporting Period's figures are
+        final, whether a Balance is added to it anew or brought back.
+
+        Args:
+            session (Session): The accounting session to which the Balance belongs.
+
+        Raises:
+            ClosedReportingPeriodError: If the Balance's Reporting Period is closed.
+
+        Returns:
+            None
+        """
+        self.validate_delete(session)
+
     def validate(self, session) -> None:
         # pylint: disable=line-too-long
         """
@@ -209,6 +267,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             InvalidBalanceTransactionError: If the Balance Transaction type is not one of the Balance Transaction types.
             InvalidBalanceDateError: If the Balance Transaction date is within its reporting period and the Entity does not allow mid year balances.
             FloatAmountError: If the Balance amount or exchange rate is a float.
+            ClosedReportingPeriodError: If the Balance is added to, changed in or moved out of a closed Reporting Period.
 
         Returns:
             None
@@ -231,6 +290,8 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             self.reporting_period_id = reporting_period.id
         else:
             reporting_period = session.get(ReportingPeriod, self.reporting_period_id)
+
+        self._check_period_open(session, reporting_period)
 
         account = session.get(Account, self.account_id)
         self.currency_id = account.currency_id

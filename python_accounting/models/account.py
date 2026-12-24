@@ -22,6 +22,7 @@ from python_accounting.exceptions import (
     InvalidCategoryAccountTypeError,
     InvalidAccountTypeError,
     HangingTransactionsError,
+    PostedRecordError,
     MixedCurrencyError,
     ForeignCurrencyAccountError,
 )
@@ -576,6 +577,8 @@ class Account(IsolatingMixin, Recyclable):
             ForeignCurrencyAccountError: If the Account is being created in
                 a currency other than the Entity's reporting currency while
                 the Entity is not multi-currency.
+            PostedRecordError: If the account type or currency is changed after
+                Transactions were posted to the Account or it was given a Balance.
 
         Returns:
             None
@@ -585,6 +588,12 @@ class Account(IsolatingMixin, Recyclable):
             Currency,
             Entity,
         )
+
+        changed = self.changed_fields(
+            session, "account_type", "currency_id", "entity_id"
+        )
+        if changed and self._is_used(session):
+            raise PostedRecordError("Account", changed)
 
         self.name = self.name.title()
         if (
@@ -624,6 +633,32 @@ class Account(IsolatingMixin, Recyclable):
                 raise InvalidCategoryAccountTypeError(
                     self.account_type.value, category.category_account_type.value
                 )
+
+    def _is_used(self, session) -> bool:
+        """Whether the Account has any Ledgers or opening Balances, in any period."""
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Balance,
+            Ledger,
+        )
+
+        return any(
+            session.scalars(
+                # A deleted Balance counts: it can be restored onto the Account.
+                query.limit(1).execution_options(
+                    ignore_isolation=True, include_deleted=True
+                )
+            ).first()
+            is not None
+            for query in (
+                select(Ledger.id).where(
+                    or_(
+                        Ledger.post_account_id == self.id,
+                        Ledger.folio_account_id == self.id,
+                    )
+                ),
+                select(Balance.id).where(Balance.account_id == self.id),
+            )
+        )
 
     def validate_delete(self, session) -> None:
         """

@@ -21,6 +21,7 @@ from python_accounting.mixins import IsolatingMixin
 from python_accounting.config import config, check_keyed, check_strong_algorithm
 from python_accounting.models.base import amount_type, rate_type, RATE_SCALE
 from python_accounting.models import Recyclable, Balance, Transaction
+from python_accounting.exceptions import PostedTransactionError
 
 
 #: Sentinel for "no predecessor passed to get_hash": None is a real
@@ -242,41 +243,6 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         ledger.local_amount = money_quantize(Decimal(amount) * rate)
 
     @staticmethod
-    def _allocate_amount(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        session, post, amount, posts, folios, transaction, entry_type
-    ) -> None:
-        if amount == 0:
-            posts.pop(0)
-            return Ledger._make_compound_ledgers(
-                session, posts, folios, transaction, entry_type
-            )
-        folio, folio_amount = folios[0]
-        ledger = Ledger(
-            transaction_id=transaction.id,
-            currency_id=transaction.currency_id,
-            transaction_date=transaction.transaction_date,
-            entity_id=transaction.entity_id,
-            entry_type=entry_type,
-            post_account_id=post,
-            folio_account_id=folio,
-        )
-
-        if folio_amount > amount:
-            Ledger._set_amount(ledger, amount, transaction)
-            folios[0][1] -= amount
-            amount = 0
-        else:
-            Ledger._set_amount(ledger, folio_amount, transaction)
-            amount -= folio_amount
-            folios.pop(0)
-
-        session.add(ledger)
-
-        return Ledger._allocate_amount(
-            session, post, amount, posts, folios, transaction, entry_type
-        )
-
-    @staticmethod
     def _make_compound_ledgers(
         session,
         posts: list,
@@ -284,12 +250,29 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
         transaction: Transaction,
         entry_type: Balance.BalanceType,
     ) -> None:
-        if not posts:
-            return None
-        post, post_amount = posts[0]
-        return Ledger._allocate_amount(
-            session, post, post_amount, posts, folios, transaction, entry_type
-        )
+        # Each post amount is matched against the folio amounts in turn, one Ledger for
+        # each part. A loop, so the number of Line Items is not bound by Python's
+        # recursion limit.
+        for post, amount in posts:
+            while amount != 0:
+                folio, folio_amount = folios[0]
+                ledger = Ledger(
+                    transaction_id=transaction.id,
+                    currency_id=transaction.currency_id,
+                    transaction_date=transaction.transaction_date,
+                    entity_id=transaction.entity_id,
+                    entry_type=entry_type,
+                    post_account_id=post,
+                    folio_account_id=folio,
+                )
+                part = min(amount, folio_amount)
+                Ledger._set_amount(ledger, part, transaction)
+                amount -= part
+                if part == folio_amount:
+                    folios.pop(0)
+                else:
+                    folios[0][1] -= part
+                session.add(ledger)
 
     @staticmethod
     def _post_compound(session, transaction: Transaction) -> None:
@@ -580,3 +563,21 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
             )
             predecessor_id = row.id
             predecessor_hash = new_hash
+
+    def validate_delete(self, _) -> None:
+        """
+        Refuses deleting the Ledger: the other side of its double entry would be left
+        on its own, so the books would no longer balance.
+
+        Args:
+            session (Session): The accounting session to which the Ledger belongs.
+
+        Raises:
+            PostedTransactionError: Always.
+
+        Returns:
+            None
+        """
+        raise PostedTransactionError(
+            "A Ledger of a Posted Transaction cannot be deleted."
+        )

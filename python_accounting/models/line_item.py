@@ -13,13 +13,14 @@ Represents the individual entries in a Transaction that will eventually be poste
 from decimal import Decimal
 from typing import List, Any
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
-from sqlalchemy import ForeignKey, Boolean, func, String
+from sqlalchemy import ForeignKey, Boolean, func, select, String
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.models.base import amount_type
 from python_accounting.models import Recyclable
 from python_accounting.exceptions import (
     NegativeValueError,
     HangingTransactionsError,
+    PostedTransactionError,
     FloatAmountError,
 )
 
@@ -91,7 +92,61 @@ class LineItem(IsolatingMixin, Recyclable):
         return f"""{self.account.name if self.account else ''}
          <{'Credit' if self.credited else 'Debit'}>: {self.amount * self.quantity}"""
 
-    def validate(self, _) -> None:
+    def _posted_transaction(self, session, *transaction_ids) -> bool:
+        """
+        Whether any of the Transactions is posted. The Ledgers of a compound Journal Entry
+        carry no Line Item, so they are found by Transaction. During a flush the answers
+        are kept, so each Transaction is asked about once.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Ledger,
+        )
+
+        ids = {id_ for id_ in transaction_ids if id_ is not None}
+        known = session.info.get("posted_transactions", {})
+        if unknown := ids.difference(known):
+            posted = set(
+                session.scalars(
+                    select(Ledger.transaction_id)
+                    .where(Ledger.transaction_id.in_(unknown))
+                    .distinct()
+                    .execution_options(ignore_isolation=True)
+                )
+            )
+            if "posted_transactions" in session.info:
+                known.update({id_: id_ in posted for id_ in unknown})
+            else:
+                return bool(posted)
+        return any(known[id_] for id_ in ids)
+
+    def _check_not_posted(self, session) -> None:
+        if self.id is None:
+            # A new Line Item can name its Transaction by id, without being added to it.
+            if self._posted_transaction(session, self.transaction_id):
+                raise PostedTransactionError(
+                    "Cannot Add Line Items to a Posted Transaction."
+                )
+            return
+        changed = self.changed_fields(
+            session,
+            "amount",
+            "quantity",
+            "credited",
+            "tax_inclusive",
+            "account_id",
+            "tax_id",
+            "transaction_id",
+            "entity_id",
+        )
+        if changed and self._posted_transaction(
+            session, self.stored_value(session, "transaction_id"), self.transaction_id
+        ):
+            raise PostedTransactionError(
+                f"The {', '.join(changed)} of a Posted Transaction's Line Item "
+                "cannot be changed."
+            )
+
+    def validate(self, session) -> None:
         """
         Validates the Line Item properties.
 
@@ -101,6 +156,8 @@ class LineItem(IsolatingMixin, Recyclable):
         Raises:
             NegativeValueError: If the Line Item amount or quantity is less than 0.
             FloatAmountError: If the Line Item amount or quantity is a float.
+            PostedTransactionError: If the Line Item is added to a posted Transaction, or
+                anything but its narration is changed after its Transaction was posted.
 
         Returns:
             None
@@ -121,6 +178,8 @@ class LineItem(IsolatingMixin, Recyclable):
         if self.quantity and self.quantity < 0:
             raise NegativeValueError(self.__class__.__name__, "quantity")
 
+        self._check_not_posted(session)
+
     def validate_delete(self, session) -> None:
         """
         Validates if the line item can be deleted.
@@ -137,4 +196,6 @@ class LineItem(IsolatingMixin, Recyclable):
             .scalar()
             > 0
         ):
+            raise HangingTransactionsError("LineItem")
+        if self._posted_transaction(session, self.transaction_id):
             raise HangingTransactionsError("LineItem")

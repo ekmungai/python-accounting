@@ -16,17 +16,20 @@ the last Ledger of an Entity has no successors, so nothing is
 rehashed.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select, update
 
 from python_accounting.config import config
+from python_accounting.exceptions import PostedTransactionError
 from python_accounting.models import (
     Account,
     Ledger,
     LineItem,
     Recyclable,
+    Recycled,
 )
 from python_accounting.transactions import CashSale
 from python_accounting.utils.ledger_verification import verify_ledger
@@ -143,7 +146,14 @@ def test_delete_restore_destroy_keep_hash_and_is_secure(
     stored_hash = ledger.hash
     ledger_id = ledger.id
 
-    assert session.delete(ledger) is True
+    # The session refuses to delete or destroy a Ledger, so the marks are set by hand, as
+    # rows deleted before it did carry them.
+    with pytest.raises(PostedTransactionError):
+        session.delete(ledger)
+    with pytest.raises(PostedTransactionError):
+        session.destroy(ledger)
+    ledger.deleted_at = datetime.now(timezone.utc)
+    ledger.history.append(Recycled(recycled_id=ledger.id, entity_id=entity.id))
     session.commit()
     assert _stored_ledger(session, ledger_id).hash == stored_hash
     assert document.is_secure(session)
@@ -153,7 +163,7 @@ def test_delete_restore_destroy_keep_hash_and_is_secure(
     assert _stored_ledger(session, ledger_id).hash == stored_hash
     assert document.is_secure(session)
 
-    assert session.destroy(ledger) is True
+    ledger.destroyed_at = datetime.now(timezone.utc)
     session.commit()
     assert _stored_ledger(session, ledger_id).hash == stored_hash
     assert document.is_secure(session)
