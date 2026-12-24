@@ -6,6 +6,14 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # Keep the docs toolchain Read the Docs installs up to date too: it
+  # comes from docs/requirements.txt, not from poetry.lock, so the entry
+  # above never bumps it. A docs tool bump arrives as two pull requests,
+  # one per file.
+  - package-ecosystem: "pip"
+    directory: "/docs"
+    schedule:
+      interval: "weekly"
   # Keep the workflows' actions up to date, including the SHA-pinned
   # PyPI publish action in release.yml.
   - package-ecosystem: "github-actions"

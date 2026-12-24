@@ -72,11 +72,17 @@ def _clear(session, transaction, reversal) -> None:
         Account.AccountType.PAYABLE,
     ):
         return
-    if transaction.transaction_type in Assignment.clearables:
+    # The side it posts to the Account decides which is owed and which pays: a debit to a
+    # client, a credit to a supplier, is owed. A Journal Entry can be either.
+    owed_side = account.account_type == Account.AccountType.PAYABLE
+    if transaction.credited == owed_side:
         assigning, cleared = reversal, transaction
-    elif transaction.transaction_type in Assignment.assignables:
-        assigning, cleared = transaction, reversal
     else:
+        assigning, cleared = transaction, reversal
+    if (
+        assigning.transaction_type not in Assignment.assignables
+        or cleared.transaction_type not in Assignment.clearables
+    ):
         return
     session.add(
         Assignment(
@@ -152,8 +158,7 @@ def reverse_transaction(
     for line in lines:
         reversal.line_items.add(line)
     session.flush()
-    reversal.posted_by_id = session.user_id
-    session.flush()
+    reversal.record_poster(session)
     Ledger.post_reversal(session, transaction, reversal)
     session.expire(reversal, ["ledgers"])
     _clear(session, transaction, reversal)
