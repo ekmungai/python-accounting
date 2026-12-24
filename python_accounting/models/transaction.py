@@ -113,6 +113,7 @@ class Transaction(IsolatingMixin, Recyclable):
     )
     """(`int`, optional): The id of the posted Transaction that this Journal Entry reverses.
     Set by `reverse`, and unique, so a Transaction is reversed at most once."""
+    _posting = False  # set while the session's User is recorded as the one posting
     created_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
     """(`int`, optional): The id of the User of the session that recorded the Transaction."""
     posted_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
@@ -393,6 +394,41 @@ class Transaction(IsolatingMixin, Recyclable):
         if posted is not None:
             raise PostedTransactionError("A Transaction can only be posted once.")
 
+    def _record_user(self, session, relation: str, user_id) -> None:
+        # Sets the id, and the relationship too if it was set by hand: the flush would
+        # otherwise copy its User's id over the one set here.
+        from python_accounting.models import User  # pylint: disable=import-outside-toplevel
+
+        setattr(self, f"{relation}_id", user_id)
+        if inspect(self).attrs[relation].history.has_changes():
+            user = None
+            if user_id is not None:
+                with session.no_autoflush:
+                    user = session.scalar(
+                        select(User)
+                        .where(User.id == user_id)
+                        .execution_options(ignore_isolation=True)
+                    )
+            setattr(self, relation, user)
+
+    def record_poster(self, session) -> None:
+        """
+        Records the session's User as the one posting the Transaction, and flushes. Called
+        by posting and reversing, just before the Ledgers are written.
+
+        Args:
+            session (Session): The accounting session to which the Transaction belongs.
+
+        Returns:
+            None
+        """
+        self._posting = True
+        try:
+            self.posted_by_id = session.user_id
+            session.flush()
+        finally:
+            self._posting = False
+
     def _check_period_not_closing(self, session) -> None:
         # Validation saw the Reporting Period as this session knows it, which another
         # session may be closing, or have closed since it was loaded. The status is read
@@ -454,8 +490,7 @@ class Transaction(IsolatingMixin, Recyclable):
                 self.currency_id,
                 self.transaction_date,
             )
-        self.posted_by_id = session.user_id
-        session.flush()
+        self.record_poster(session)
         Ledger.post(session, self)
 
     def reverse(self, session, date: datetime, narration: str = None) -> "Transaction":
@@ -552,10 +587,18 @@ class Transaction(IsolatingMixin, Recyclable):
             raise PostedTransactionError("A Posted Transaction cannot be modified.")
 
         # Always those of the session, whatever the Transaction was given.
-        self.created_by_id = (
-            session.user_id
-            if self.id is None
-            else self.stored_value(session, "created_by_id")
+        self._record_user(
+            session,
+            "created_by",
+            (
+                session.user_id
+                if self.id is None
+                else self.stored_value(session, "created_by_id")
+            ),
+        )
+        # Not posted yet, or it would have been refused above
+        self._record_user(
+            session, "posted_by", session.user_id if self._posting else None
         )
         account = self._get_main_account(session)
 

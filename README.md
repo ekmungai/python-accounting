@@ -653,7 +653,7 @@ session.commit()
 print(sale.created_by, sale.posted_by)
 ```
 
-Transactions keep who recorded and who posted them, deleted records who deleted them (`record.history[-1].recycled_by`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
+Transactions keep who recorded and who posted them, deleted records who deleted, restored and destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of `record.history[-1]`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. It can be one loaded by another session, such as the one that signed it in, and it must belong to the session's Entity unless the session has `ignore_isolation` set. These records follow the session only: a User set on a Transaction by hand is replaced. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
 
 ### Reports as data
 
@@ -880,6 +880,8 @@ ALTER TABLE transaction ADD COLUMN decimal_places INTEGER;
 ALTER TABLE transaction ADD COLUMN created_by_id INTEGER REFERENCES "user"(id);
 ALTER TABLE transaction ADD COLUMN posted_by_id INTEGER REFERENCES "user"(id);
 ALTER TABLE recycled ADD COLUMN recycled_by_id INTEGER REFERENCES "user"(id);
+ALTER TABLE recycled ADD COLUMN restored_by_id INTEGER REFERENCES "user"(id);
+ALTER TABLE recycled ADD COLUMN destroyed_by_id INTEGER REFERENCES "user"(id);
 
 -- MySQL and MariaDB
 ALTER TABLE balance ADD COLUMN carried_forward BOOLEAN NOT NULL DEFAULT false;
@@ -889,7 +891,9 @@ ALTER TABLE transaction
   ADD COLUMN created_by_id INTEGER, ADD FOREIGN KEY (created_by_id) REFERENCES user(id),
   ADD COLUMN posted_by_id INTEGER, ADD FOREIGN KEY (posted_by_id) REFERENCES user(id);
 ALTER TABLE recycled
-  ADD COLUMN recycled_by_id INTEGER, ADD FOREIGN KEY (recycled_by_id) REFERENCES user(id);
+  ADD COLUMN recycled_by_id INTEGER, ADD FOREIGN KEY (recycled_by_id) REFERENCES user(id),
+  ADD COLUMN restored_by_id INTEGER, ADD FOREIGN KEY (restored_by_id) REFERENCES user(id),
+  ADD COLUMN destroyed_by_id INTEGER, ADD FOREIGN KEY (destroyed_by_id) REFERENCES user(id);
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
