@@ -385,6 +385,27 @@ class Transaction(IsolatingMixin, Recyclable):
         if posted is not None:
             raise PostedTransactionError("A Transaction can only be posted once.")
 
+    def _check_period_not_closing(self, session) -> None:
+        # Validation saw the Reporting Period as this session knows it, which another
+        # session may be closing, or have closed since it was loaded. The status is read
+        # again with a shared lock on the period's row. Closing a period locks that row
+        # first (see YearEnd.close), so this waits for a closing under way and then finds
+        # the period closed, and a closing waits for the postings under way and then
+        # counts them. Postings do not wait for each other.
+        period = ReportingPeriod.get_period(session, self.transaction_date)
+        table = ReportingPeriod.__table__
+        status = (
+            session.connection()
+            .execute(
+                select(table.c.status)
+                .where(table.c.id == period.id)
+                .with_for_update(read=True)
+            )
+            .scalar()
+        )
+        if status == ReportingPeriod.Status.CLOSED:
+            raise ClosedReportingPeriodError(period)
+
     def post(self, session) -> None:
         """
         Posts the Transaction to the Ledger.
@@ -415,6 +436,7 @@ class Transaction(IsolatingMixin, Recyclable):
         # The flush validates only what has changed. The Reporting Period may have closed,
         # or a Line Item changed, since the Transaction was last saved.
         self.validate(session)
+        self._check_period_not_closing(session)
         if self.reverses_id is None:
             self.decimal_places = session.get(Currency, self.currency_id).decimal_places
         if self.exchange_rate is None:

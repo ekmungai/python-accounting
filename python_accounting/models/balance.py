@@ -210,6 +210,13 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
     def _check_period_open(self, session, reporting_period) -> None:
         periods = [reporting_period]
+        if (
+            self.id is None
+            and self.carried_forward
+            and not session.info.get(CARRYING_FORWARD)
+        ):
+            # Only closing a Reporting Period makes one
+            raise CarriedForwardBalanceError
         if self.id is not None:
             if not self.changed_fields(
                 session,
@@ -225,7 +232,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
                 "entity_id",
             ):
                 return
-            if self.stored_value(session, "carried_forward"):
+            if self.stored_value(session, "carried_forward") or self.carried_forward:
                 raise CarriedForwardBalanceError
             periods.append(
                 session.get(

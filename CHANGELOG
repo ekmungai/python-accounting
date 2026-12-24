@@ -40,8 +40,10 @@
   closed year's reports don't change. A year that is reopened can be
   closed again, which replaces the Balances. Outstanding items are not
   entered again: an Account's schedule also lists those entered as
-  Balances in the years closed before it. New column on `balance`; see
-  the README.
+  Balances in the years closed before it. Another session's posting to
+  the year waits for a closing under way and is then refused, and a
+  closing waits for postings under way. Only closing makes a Balance
+  `carried_forward`. New column on `balance`; see the README.
 - `transaction.reverse(session, date, narration)`, which corrects a
   posted Transaction with a Journal Entry that posts the opposite of
   each of its Ledgers, tax included, at the same rate. The new
