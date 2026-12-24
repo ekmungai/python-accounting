@@ -8,6 +8,8 @@ The following are a few examples to illustrate how to use the Library to accompl
 ```
 ```{include} bulk_assignment.md
 ```
+```{include} year_end.md
+```
 ```{include} reporting_period_repair.md
 ```
 ```{include} foreign_currency.md
