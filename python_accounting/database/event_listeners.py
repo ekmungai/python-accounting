@@ -138,6 +138,11 @@ class EventListenersMixin:
                         else (lambda cls: cls.entity_id == session_entity_id)
                     ),
                     include_aliases=True,
+                    # Selecting an Entity, the criteria are for the other models in the
+                    # statement. Passed on, they would also confine what the Entity's
+                    # relationships load later, its Reporting Period and Currency, to the
+                    # session Entity of the moment: nothing, before the session has one.
+                    propagate_to_loaders=target is not Entity,
                 )
             )
 
@@ -381,9 +386,15 @@ class EventListenersMixin:
             )
 
     def _validate_model(self, _, __) -> None:
-        for model in list(self.new) + list(self.dirty):
-            if hasattr(model, "validate"):
-                model.validate(self)
+        # Whether a Transaction is posted is asked once per flush, however many of its
+        # Line Items are validated.
+        self.info["posted_transactions"] = {}
+        try:
+            for model in list(self.new) + list(self.dirty):
+                if hasattr(model, "validate"):
+                    model.validate(self)
+        finally:
+            self.info.pop("posted_transactions", None)
 
 
 def register_listeners(session_class) -> None:
