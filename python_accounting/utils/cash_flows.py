@@ -212,8 +212,8 @@ def settled_pairs(  # pylint: disable=too-many-locals
 
     Returns:
         tuple: The amount, by the group of the supplier or client and the one on the other
-        side of the Transaction that was settled, a payment negative; and the same for
-        only the Transactions that are themselves dated in the period.
+        side of the Transaction that was settled, a payment negative; and the same for only
+        the Transactions that are themselves dated in the period.
     """
     settling, assigned = aliased(Transaction, flat=True), aliased(Transaction, flat=True)
     assignments = session.execute(
