@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from python_accounting.exceptions import (
     ClosedReportingPeriodError,
@@ -371,6 +371,29 @@ def test_a_balance_cannot_move_into_a_closed_period(session, balance, last_year,
         session.commit()
 
 
+def test_a_balance_cannot_be_restored_into_a_closed_period(session, balance, last_year):
+    """One deleted while its period was open stays deleted once the period closes."""
+    session.delete(balance)
+    session.commit()
+    last_year.status = ReportingPeriod.Status.CLOSED
+    session.commit()
+
+    with pytest.raises(ClosedReportingPeriodError):
+        session.restore(balance)
+    session.rollback()
+    assert balance.deleted_at is not None
+
+
+def test_an_account_with_a_deleted_balance_keeps_its_type(session, balance):
+    """The Balance could be restored onto an Account of another type."""
+    session.delete(balance)
+    session.commit()
+
+    balance.account.account_type = Account.AccountType.BANK
+    with pytest.raises(PostedRecordError):
+        session.commit()
+
+
 def test_a_balance_in_an_open_period(session, balance):
     """It can be corrected and deleted until the period closes."""
     balance.amount = Decimal(500)
@@ -499,3 +522,29 @@ def test_a_compound_entry_with_many_line_items(session, entity, currency):
     assert rent.closing_balance(session) == Decimal(600)
     assert bank.closing_balance(session) == Decimal(-600)
     assert not verify_ledger(session)
+
+
+def test_editing_draft_line_items_asks_once_if_posted(session, tax_document):
+    """Line Items edited together read no stored values, and ask about their
+    Transaction once."""
+    document = tax_document(CashSale, [("10", "1", False, "VAT", "10")] * 20)[0]
+    session.commit()
+    for line_item in document.line_items:
+        assert line_item.amount == Decimal(10)  # loaded before it is changed
+        line_item.amount = Decimal(11)
+
+    statements = []
+    engine = session.get_bind()
+
+    def count(_, __, statement, *___):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        session.flush()
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) == 1
+    assert document.amount == Decimal(242)
