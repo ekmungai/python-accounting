@@ -305,7 +305,8 @@ EQUITY.account_types = ["EQUITY", "RECONCILIATION"]
 # category goes in, and the label of its line (IAS 7 as amended by IFRS 18).
 [reports.cashflow_statement.statement_categories]
 OPERATING = ["OPERATING_CASH_FLOW", "Operating Profit"]
-INCOME_TAXES = ["OPERATING_CASH_FLOW", "Income Taxes"]
+# The expense, as the tax paid is not known: what is still owed is in the liability's line.
+INCOME_TAXES = ["OPERATING_CASH_FLOW", "Income Tax Expense"]
 DISCONTINUED_OPERATIONS = ["OPERATING_CASH_FLOW", "Discontinued Operations"]
 INVESTING = ["INVESTMENT_CASH_FLOW", "Interest and Dividends Received"]
 FINANCING = ["FINANCING_CASH_FLOW", "Interest Paid"]

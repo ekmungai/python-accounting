@@ -327,13 +327,17 @@ class FinancialStatement:
         content = ""
         for line, balance in lines.items():
             label = f"\n{self.indent}{line}"
-            content += f"{label}{balance * factor:>{self.width - len(label) + 1}}"
+            content += f"{label}{self._aligned(balance * factor, len(label) - 1)}"
         return content
 
+    def _aligned(self, amount, used: int) -> str:
+        """An amount at the right of a line that has `used` characters, after a space."""
+        return f" {amount:>{max(self.width - used - 1, 1)}}"
+
     def _print_result(self, result, grandtotal=False, factor=1) -> str:
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{f"{self.result_amounts[result.name] * factor:>{self.width - len(result)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return f"""{f"{self.subtotal:>{self.width}}"}\n{result}{self._aligned(self.result_amounts[result.name] * factor, len(result))}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
 
     # pylint: disable=trailing-whitespace
     def _print_total(self, section, factor=1, grandtotal=False) -> str:
         label = f"Total {section.value}"
-        return f"""{f"{self.subtotal:>{self.width}}"}\n{label}{f"{self.totals[section.name] * factor:>{self.width - len(label)}}"}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
+        return f"""{f"{self.subtotal:>{self.width}}"}\n{label}{self._aligned(self.totals[section.name] * factor, len(label))}\n{f"{self.grandtotal:>{self.width}}" if grandtotal else ""}"""
