@@ -1,6 +1,6 @@
 [project]
 name = "python-accounting"
-version = "2.1.0"
+version = "3.0.0"
 description = "A python Double Entry Accounting Library"
 license = "MIT"
 authors = [{ name = "Edward Mungai", email = "emungai@microbooks.io" }]

@@ -12,7 +12,7 @@ that are relevant to accounting.
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import event, orm, and_, inspect, select, update
+from sqlalchemy import event, orm, and_, false, inspect, select, update
 
 from python_accounting.models import (
     Base,
@@ -116,15 +116,26 @@ class EventListenersMixin:
             target = execute_state.statement.entity_description.get("type")
         else:
             target = execute_state.statement.column_descriptions[0]["type"]
-        if _filter_options(execute_state, "ignore_isolation") and target is not Entity:
-            entity = execute_state.session.entity
-            if entity is None:
+        if _filter_options(execute_state, "ignore_isolation"):
+            entity = getattr(execute_state.session, "entity", None)
+            if entity is None and target is not Entity:
                 raise MissingSessionEntityError
-            session_entity_id = entity.id
+            if target is not Entity:
+                session_entity_id = entity.id
+            else:
+                # An Entity can be selected before the session has one, or once the session's
+                # own is detached, so that the application can choose it. Other models in the
+                # same statement are filtered all the same, and match nothing until then.
+                identity = None if entity is None else inspect(entity).identity
+                session_entity_id = identity[0] if identity else None
             execute_state.statement = execute_state.statement.options(
                 orm.with_loader_criteria(
                     IsolatingMixin,
-                    lambda cls: cls.entity_id == session_entity_id,
+                    (
+                        (lambda cls: false())
+                        if session_entity_id is None
+                        else (lambda cls: cls.entity_id == session_entity_id)
+                    ),
                     include_aliases=True,
                 )
             )

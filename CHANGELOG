@@ -1,4 +1,4 @@
-## Unreleased
+## 3.0.0 - 2026-12-24
 
 ### Breaking changes
 
@@ -48,8 +48,9 @@
   `ForeignCurrencyAccountError`. An Entity with no reporting currency
   set behaves as before. Reports also refuse to add accounts in
   different currencies together, at statement level as well as per
-  section, raising `MixedCurrencyError` naming the currencies. There
-  is still no conversion.
+  section, raising `MixedCurrencyError` naming the currencies.
+  Conversion to a reporting currency is the exchange rates bullet
+  below.
 - Reports refuse only the amounts they add together: a report raises
   `MixedCurrencyError` when the accounts it sums are in more than one
   currency, counting net profit on the balance sheet. An account in
@@ -187,6 +188,17 @@
   not have, was checked. Posting a zero rated Line Item writes no tax
   Ledgers, and its other Ledgers carry the Tax's id, so zero rated
   sales can still be told apart from untaxed ones.
+- The README and this changelog no longer say there is no currency
+  conversion, the README states plainly that Entity isolation is
+  query scoping for trusted code and not a security boundary, and
+  its front page no longer understates what recomputing the Ledger
+  hash chain needs: unless the hashes are keyed, the salt only
+  starts the chain, and keyed hashes need the salt to recompute.
+- Security: a statement that selects `Entity` together with another
+  model, such as `select(Entity, Ledger)`, returned the other model's
+  records for every Entity. It is now confined to the session's
+  Entity, as other statements are. Applications that keep several
+  customers' books as Entities in one database should upgrade.
 - An account's schedule leaves out a Balance dated after the
   schedule's end date, which a mid-year Balance could be, so no
   negative age arises.
