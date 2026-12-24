@@ -217,6 +217,35 @@ def test_erase_refuses_keyed_settings_set_directly(monkeypatch, session, account
     assert [ledger.hash for ledger in _ledgers(session)] == hashes
 
 
+def _chain(session) -> list:
+    """Every Ledger's id, hash and predecessor link, soft-deleted ones included."""
+    return session.execute(
+        select(Ledger.id, Ledger.hash, Ledger.previous_hash_id)
+        .order_by(Ledger.id)
+        .execution_options(ignore_isolation=True, include_deleted=True)
+    ).all()
+
+
+@pytest.mark.usefixtures("own_salt")
+def test_refused_erase_changes_nothing(monkeypatch, session, accounts, post_document):
+    """The erase is refused before the Ledger is unlinked or deleted, so a caller that
+    commits after the error still has every record, link and hash as before."""
+    documents = _post(post_document, accounts)
+    before = _chain(session)
+    victim_id = documents[0].ledgers[-1].id
+    monkeypatch.setitem(config.hashing, "keyed", True)
+    monkeypatch.setitem(config.hashing, "salt", "hashing salt")
+    with pytest.raises(ValueError):
+        session.erase(session.get(Ledger, victim_id))
+    session.commit()
+    session.expire_all()
+    assert _chain(session) == before
+    monkeypatch.setitem(config.hashing, "keyed", False)
+    monkeypatch.setitem(config.hashing, "salt", SECRET)
+    assert _all_secure(session, documents)
+    assert not verify_ledger(session)
+
+
 def test_keyed_refuses_the_demonstration_salt(session):
     """Keying with the public demonstration salt would protect nothing."""
     hashing = dict(config.hashing)
