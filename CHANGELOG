@@ -116,8 +116,10 @@
 
 - Keyed Ledger hashes (#82). With `keyed = true` under `[hashing]`, or
   `configure_hashing(keyed=True)`, every Ledger hash is an HMAC keyed
-  with the salt, so changing a record and recomputing the hashes after
-  it fails verification unless the salt is known; unkeyed, the salt
+  with the salt, so changing what a record's hash covers and
+  recomputing the hashes after it fails verification unless the salt is
+  known. A record marked deleted, or an Entity's newest records
+  removed, still pass `verify_ledger`. Unkeyed, the salt
   enters only each chain's first hash. Off by default, so existing
   hashes keep verifying. Keyed hashes refuse the demonstration salt
   and a blank one, also when set on `config.hashing` directly.

@@ -91,6 +91,23 @@ def hashing_settings(hashing=None, chain=None) -> dict:
     return settings
 
 
+def check_writable_hashing() -> None:
+    """
+    Refuses configured hashing settings that new Ledger hashes may not be written with.
+
+    Called before anything is written by every path that writes Ledger hashes: posting,
+    erasing a Ledger with successors, and `rehash_from` (#70, #82).
+
+    Raises:
+        WeakHashingAlgorithmError: If the algorithm is not one of `STRONG_ALGORITHMS`.
+        ValueError: If the hashes are keyed with a salt that protects nothing, such as a
+            blank one or the demonstration one.
+    """
+    settings = hashing_settings()
+    check_strong_algorithm(settings["algorithm"])
+    check_keyed(settings["keyed"], settings["salt"])
+
+
 def _digest_hash(settings, values) -> str:
     """The hex digest of the comma-joined hash-input values.
 
@@ -515,9 +532,8 @@ class Ledger(  # pylint: disable=too-many-instance-attributes
                 nothing, such as the demonstration one (#82), before
                 anything is written.
         """
+        check_writable_hashing()
         settings = hashing_settings()
-        check_strong_algorithm(settings["algorithm"])
-        check_keyed(settings["keyed"], settings["salt"])
         entity_chain = config.hashing.get("chain", "legacy") == "entity"
         predecessor = connection.execute(
             select(Ledger.id, Ledger.hash)
