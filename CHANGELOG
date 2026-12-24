@@ -114,6 +114,16 @@
 
 ### Added
 
+- Keyed Ledger hashes (#82). With `keyed = true` under `[hashing]`, or
+  `configure_hashing(keyed=True)`, every Ledger hash is an HMAC keyed
+  with the salt, so changing a record and recomputing the hashes after
+  it fails verification unless the salt is known; unkeyed, the salt
+  enters only each chain's first hash. Off by default, so existing
+  hashes keep verifying. Keyed hashes refuse the demonstration salt
+  and a blank one, also when set on `config.hashing` directly.
+  `rehash_ledgers(session, to_hashing={"salt": ..., "keyed": True})`
+  keys the records of an existing database.
+
 - Weak hashing algorithms are refused for new hashes (#70). Posting,
   erasing a Ledger record and re-hashing write new hashes only with
   `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`,
@@ -250,6 +260,7 @@
   On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids locking `ledger` while the index builds.
 - Post through a session from `get_session`. A plain SQLAlchemy Session no longer hashes new Ledger records, so they are stored with a NULL hash and fail `is_secure`, and it no longer refreshes `updated_at`.
 - Foreign key names apply to tables created from now on. Existing databases keep the names they were created with (on MySQL, for example, `account_ibfk_1`), so tools that compare constraint names, such as Alembic's autogenerate, may report the difference.
+- Keyed hashes (#82) are opt-in, and existing hashes are unchanged. To key an existing database's records, re-hash them with `rehash_ledgers(session, to_hashing={"salt": your_salt, "keyed": True})` while nothing else posts, then set `keyed = true` and the salt and commit; the README's Configuration section has the steps. `configure_hashing` now also resets `keyed` to false unless it is given.
 - Weak hashing algorithms (#70): with `algorithm` set to one other than `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384`, `sha3_512`, `blake2b` or `blake2s`, such as `md5` or `sha1`, posting raises `WeakHashingAlgorithmError`. Existing records still verify. Before posting again, re-hash them with `rehash_ledgers(session, from_hashing={"algorithm": "md5"}, to_hashing={"algorithm": "sha256"})`, then configure the new algorithm and commit; the README's Configuration section has the steps. An algorithm hashlib doesn't know now fails when it is configured rather than when posting.
 - Timestamps: `created_at` and `updated_at` now have a UTC server
   default. They are already `NOT NULL`. Existing deployments add the

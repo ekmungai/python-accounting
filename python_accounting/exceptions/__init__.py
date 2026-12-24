@@ -437,15 +437,23 @@ class UnverifiedLedgersError(AccountingExeption):
         ledger_ids (list): The ids of the Ledger records that fail verification.
         chain (str): The chain they were checked under.
         algorithm (str): The algorithm they were checked under, if named.
+        keyed (bool): Whether they were checked as keyed hashes.
     """
 
-    def __init__(
-        self, ledger_ids: list, chain: str, shown: int = 20, algorithm: str = None
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        ledger_ids: list,
+        chain: str,
+        shown: int = 20,
+        algorithm: str = None,
+        *,
+        keyed: bool = False,
     ) -> None:
         self.ledger_ids = ledger_ids
         listed = ", ".join(str(ledger_id) for ledger_id in ledger_ids[:shown])
         more = f" and {len(ledger_ids) - shown} more" if len(ledger_ids) > shown else ""
         under = f"the '{chain}' chain" + (f" with '{algorithm}'" if algorithm else "")
+        under += ", keyed" if keyed else ""
         self.message = (
             f"{len(ledger_ids)} Ledger records fail verification under {under}"
             f" (ids {listed}{more}). Nothing was re-hashed."
