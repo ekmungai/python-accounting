@@ -11,8 +11,8 @@
   User can be one loaded by another session, and must belong to the
   session's Entity (`SessionUserEntityError`) unless the session has
   `ignore_isolation` set. A User set on a Transaction by hand is
-  replaced. New columns on `transaction` and `recycled`; see the
-  README.
+  replaced. New columns on `transaction`, `recycled` and, if it
+  was created by 3.1, `period_status_change`; see the README.
 - `Currency.decimal_places`, the decimal places that amounts in the
   currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
   and converted amounts posted from then on are rounded to it, half
