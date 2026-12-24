@@ -42,7 +42,7 @@ docutils = [
     {version = ">=0.23.1,<0.24", python = ">=3.13"},
 ]
 myst-parser = "^5.2.1"
-pylint = "^4.2.0"
+pylint = "^4.2.1"
 tox = "^4.71.1"
 dill = "^0.4.1"
 
