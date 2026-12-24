@@ -1,5 +1,50 @@
 ## Unreleased
 
+### Added
+
+- `to_dict` and `to_json` on every report and the aging schedule give
+  its amounts as plain data, with the Accounts behind each line.
+  Amounts are strings, so no digit is lost to a float.
+- `get_async_session` gives an `AsyncSession` around the accounting
+  session. `AccountingSession` accepts the other arguments of
+  SQLAlchemy's `Session`, which `AsyncSession` needs.
+- The `schema` setting under `[database]` puts the library's tables
+  in a schema of their own on PostgreSQL and MySQL.
+- The package is marked as typed (`py.typed`), so type checkers read
+  its annotations.
+- A record of who did what. Set `session.user` to a saved `User`, and
+  Transactions keep who recorded them (`created_by`) and who posted
+  them (`posted_by`), deleted records who deleted, restored and
+  destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of
+  `Recycled`), and changes of a Reporting Period's status who made
+  them (`changed_by`). Without it nothing is recorded, as before. The
+  User can be one loaded by another session, and must belong to the
+  session's Entity (`SessionUserEntityError`) unless the session has
+  `ignore_isolation` set. A User set on a Transaction by hand is
+  replaced. New columns on `transaction`, `recycled` and, if it
+  was created by 3.1, `period_status_change`; see the README.
+- `Currency.decimal_places`, the decimal places that amounts in the
+  currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
+  and converted amounts posted from then on are rounded to it, half
+  up. `iso_decimal_places(code)` in `python_accounting.utils.rounding`
+  gives the ISO 4217 value. It is not set by default, and amounts are
+  then rounded to 4 places as before. New columns on `currency` and
+  `transaction`; see the README.
+
+### Changed
+
+- Reports read the balances of all their Accounts in a few queries
+  rather than about six for each Account.
+- The trial balance and the balance sheet raise
+  `UnreportedAccountTypeError` when an Account type with a balance is
+  in none of the report sections, for example one added to the
+  configuration. They used to leave its amounts out and not balance.
+- `config.toml` is installed inside the package,
+  `python_accounting/config.toml`, rather than at the top level of
+  site-packages, where another package's file could replace it.
+
+## 3.1.0 - 2026-12-24
+
 ### Breaking changes
 
 - Records that posted Transactions rely on can no longer be changed in
@@ -25,34 +70,6 @@
 
 ### Added
 
-- `to_dict` and `to_json` on every report and the aging schedule give
-  its amounts as plain data, with the Accounts behind each line.
-  Amounts are strings, so no digit is lost to a float.
-- `get_async_session` gives an `AsyncSession` around the accounting
-  session. `AccountingSession` accepts the other arguments of
-  SQLAlchemy's `Session`, which `AsyncSession` needs.
-- The `schema` setting under `[database]` puts the library's tables
-  in a schema of their own on PostgreSQL and MySQL.
-- The package is marked as typed (`py.typed`), so type checkers read
-  its annotations.
-- A record of who did what. Set `session.user` to a saved `User`, and
-  Transactions keep who recorded them (`created_by`) and who posted
-  them (`posted_by`), deleted records who deleted, restored and
-  destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of
-  `Recycled`), and changes of a Reporting Period's status who made
-  them (`changed_by`). Without it nothing is recorded, as before. The
-  User can be one loaded by another session, and must belong to the
-  session's Entity (`SessionUserEntityError`) unless the session has
-  `ignore_isolation` set. A User set on a Transaction by hand is
-  replaced. New columns on `transaction` and `recycled`; see the
-  README.
-- `Currency.decimal_places`, the decimal places that amounts in the
-  currency are rounded to, such as 2 for EUR and 0 for JPY. Line, tax
-  and converted amounts posted from then on are rounded to it, half
-  up. `iso_decimal_places(code)` in `python_accounting.utils.rounding`
-  gives the ISO 4217 value. It is not set by default, and amounts are
-  then rounded to 4 places as before. New columns on `currency` and
-  `transaction`; see the README.
 - `YearEnd` in `python_accounting.utils.year_end`, which closes a
   Reporting Period. It carries the closing balance of each balance
   sheet Account into the next period as an opening Balance, in its own
@@ -85,8 +102,27 @@
 
 ### Fixes
 
+- A Line Item deleted from a draft Transaction is no longer posted with
+  it, nor counted in its `amount` and `tax` (#120). It can't be restored
+  once the Transaction is posted without it (`PostedTransactionError`).
+  `transaction.line_items` still holds it; `current_line_items()` leaves
+  it out. Transactions already posted with a deleted Line Item keep
+  their amounts, so check those with a Line Item whose `deleted_at` is
+  set, and correct the ones that are wrong.
 - A compound Journal Entry can have any number of Line Items. Posting
   one with more than about 300 used to raise `RecursionError`.
+
+### Upgrading
+
+- Reversals need a new column on `transaction`, closing a year needs
+  one on `balance`, and `create_all` creates the new
+  `period_status_change` table. The README's Configuration section
+  has the SQL.
+
+## 3.0.1 - 2026-12-24
+
+### Fixes
+
 - An Entity loaded in a new session loads its Reporting Period and
   Currency again. Since 3.0.0, an Entity loaded before the session had
   one, as `get_session(engine, entity_id=...)` and setting
@@ -94,24 +130,6 @@
   None, so an opening Balance could not be added. Statements that
   select an Entity with other models stay confined to the session's
   Entity.
-
-### Changed
-
-- Reports read the balances of all their Accounts in a few queries
-  rather than about six for each Account.
-- The trial balance and the balance sheet raise
-  `UnreportedAccountTypeError` when an Account type with a balance is
-  in none of the report sections, for example one added to the
-  configuration. They used to leave its amounts out and not balance.
-- `config.toml` is installed inside the package,
-  `python_accounting/config.toml`, rather than at the top level of
-  site-packages, where another package's file could replace it.
-
-### Upgrading
-
-- Reversals need a new column on `transaction`, and `create_all`
-  creates the new `period_status_change` table. The README's
-  Configuration section has the SQL.
 
 ## 3.0.0 - 2026-12-24
 

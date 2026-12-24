@@ -898,6 +898,17 @@ ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
 ```
 
+3.1 created `period_status_change` without the User who made the change. If your table comes from 3.1, add that column too:
+
+```sql
+-- PostgreSQL
+ALTER TABLE period_status_change ADD COLUMN changed_by_id INTEGER REFERENCES "user"(id);
+
+-- MySQL and MariaDB
+ALTER TABLE period_status_change ADD COLUMN changed_by_id INTEGER,
+  ADD FOREIGN KEY (changed_by_id) REFERENCES user(id);
+```
+
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver of the `postgres` extra.
 
 ## Supported Databases
