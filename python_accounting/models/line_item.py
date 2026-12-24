@@ -95,23 +95,29 @@ class LineItem(IsolatingMixin, Recyclable):
     def _posted_transaction(self, session, *transaction_ids) -> bool:
         """
         Whether any of the Transactions is posted. The Ledgers of a compound Journal Entry
-        carry no Line Item, so they are found by Transaction.
+        carry no Line Item, so they are found by Transaction. During a flush the answers
+        are kept, so each Transaction is asked about once.
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Ledger,
         )
 
-        ids = [id_ for id_ in transaction_ids if id_ is not None]
-        return (
-            bool(ids)
-            and session.scalars(
-                select(Ledger.id)
-                .where(Ledger.transaction_id.in_(ids))
-                .limit(1)
-                .execution_options(ignore_isolation=True)
-            ).first()
-            is not None
-        )
+        ids = {id_ for id_ in transaction_ids if id_ is not None}
+        known = session.info.get("posted_transactions", {})
+        if unknown := ids.difference(known):
+            posted = set(
+                session.scalars(
+                    select(Ledger.transaction_id)
+                    .where(Ledger.transaction_id.in_(unknown))
+                    .distinct()
+                    .execution_options(ignore_isolation=True)
+                )
+            )
+            if "posted_transactions" in session.info:
+                known.update({id_: id_ in posted for id_ in unknown})
+            else:
+                return bool(posted)
+        return any(known[id_] for id_ in ids)
 
     def _check_not_posted(self, session) -> None:
         if self.id is None:
