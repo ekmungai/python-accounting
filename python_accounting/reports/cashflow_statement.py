@@ -24,6 +24,8 @@ class CashflowStatement(FinancialStatement):
     # pylint: disable=line-too-long
     """This class represents the movement of balances of Balance Sheet accounts during the given period."""
 
+    _is_for_a_period = True
+
     config = "cashflow_statement"
     """config (str): The configuration section for the report."""
 

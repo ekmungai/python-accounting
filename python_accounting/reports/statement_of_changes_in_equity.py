@@ -45,6 +45,8 @@ class StatementOfChangesInEquity(FinancialStatement):
     )
     """(Account.AccountType): The Account types allowed to be in included in the report."""
 
+    _is_for_a_period = True
+
     config = "statement_of_changes_in_equity"
     """(str): The configuration section for the report."""
 
@@ -189,6 +191,30 @@ class StatementOfChangesInEquity(FinancialStatement):
         content += line("Total Equity", opening_total, movement_total, closing_total)
         content += f"\n{self.grandtotal:>{self.width}}"
         return content
+
+    def to_dict(self) -> dict:
+        """
+        The report as plain data (see `FinancialStatement.to_dict`), with the opening
+        balance, movement and closing balance of each equity Account under `rows`, equity
+        positive.
+
+        Returns:
+            dict: The report.
+        """
+        data = super().to_dict()
+        data["rows"] = [
+            {
+                "id": row["account"].id,
+                "code": row["account"].account_code,
+                "name": row["account"].name,
+                **{
+                    key: self._amount(row[key])
+                    for key in ("opening", "movement", "closing")
+                },
+            }
+            for row in self.rows
+        ]
+        return data
 
     def __repr__(self) -> str:
         return f"""Opening: {self.result_amounts[self.results.OPENING_BALANCE.name]},

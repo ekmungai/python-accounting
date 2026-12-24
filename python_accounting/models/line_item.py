@@ -199,3 +199,21 @@ class LineItem(IsolatingMixin, Recyclable):
             raise HangingTransactionsError("LineItem")
         if self._posted_transaction(session, self.transaction_id):
             raise HangingTransactionsError("LineItem")
+
+    def validate_restore(self, session) -> None:
+        """
+        Validates if the Line Item can be restored.
+
+        Args:
+            session (Session): The accounting session to which the Line Item belongs.
+
+        Raises:
+            PostedTransactionError: If its Transaction was posted without it.
+
+        Returns:
+            None
+        """
+        if not self.ledgers and self._posted_transaction(session, self.transaction_id):
+            raise PostedTransactionError(
+                "Cannot restore a Line Item its Transaction was posted without."
+            )

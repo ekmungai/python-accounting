@@ -655,6 +655,35 @@ print(sale.created_by, sale.posted_by)
 
 Transactions keep who recorded and who posted them, deleted records who deleted, restored and destroyed them (`recycled_by`, `restored_by` and `destroyed_by` of `record.history[-1]`), and Reporting Periods who closed or reopened them (`change.changed_by`). The application is responsible for setting the right User. It can be one loaded by another session, such as the one that signed it in, and it must belong to the session's Entity unless the session has `ignore_isolation` set. These records follow the session only: a User set on a Transaction by hand is replaced. The ids are not part of a Ledger's hash, so `verify_ledger` does not notice one changed directly in the database.
 
+### Reports as data
+
+Every report prints as text, and gives the same amounts as plain data for an API or a screen of your own:
+
+```python
+income_statement.to_dict()["results"]["NET_PROFIT"]  # {'label': 'Net Profit', 'amount': '100.00'}
+income_statement.to_json(indent=2)
+```
+
+Amounts are strings, so that no digit is lost to a float. The sections hold the amounts as the Ledger does, debits positive and credits negative, with the Accounts behind each line and their ids; the results are as printed.
+
+### Asyncio
+
+`get_async_session` wraps the accounting session in SQLAlchemy's `AsyncSession`. Install `sqlalchemy[asyncio]` and an asyncio driver, and run each unit of work with `run_sync`, because posting and reporting read from the database as they go:
+
+```python
+from sqlalchemy.ext.asyncio import create_async_engine
+from python_accounting.database.session import get_async_session
+
+engine = create_async_engine("postgresql+asyncpg://example-user:example-password@example.invalid/accounting")
+
+def net_profit(session, entity_id):  # an ordinary function, given the accounting session
+    session.entity = session.get(Entity, entity_id)
+    return IncomeStatement(session).to_dict()["results"]["NET_PROFIT"]["amount"]
+
+async with get_async_session(engine) as session:
+    profit = await session.run_sync(net_profit, entity_id)
+```
+
 ### Rounding
 
 Amounts are rounded half up to 4 decimal places unless their Currency has `decimal_places` set. Set it so that everything posted is an amount that can be paid:
@@ -670,7 +699,7 @@ Each line is rounded, then the tax on it, and the lines' taxes add up to the tax
 
 ## Configuration
 
-The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
+The defaults come from [config.toml](https://github.com/ekmungai/python-accounting/blob/main/python_accounting/config.toml). Override them through the `config` object before creating the engine and posting any Transactions, as the hashing settings apply to every Ledger record.
 
 > **Import order:** configure the `config` object before importing any models or reports. Most settings are read when they are used, but the column types are fixed when the models are imported, so a later change to `amount_precision` has no effect (see below).
 
@@ -761,6 +790,12 @@ Then make the setting last. If the salt stays out of config.toml, as when it com
 ```toml
 salt = "your own salt, for example from secrets.token_hex(32)"
 keyed = true
+```
+
+The tables have plain names such as `user` and `transaction`, which your application may use as well. On PostgreSQL and MySQL, set `schema` to keep the library's tables in a schema of their own (on MySQL, a database). Set it before importing the models, and create the schema before calling `create_all`:
+
+```python
+config.database["schema"] = "accounting"
 ```
 
 Amount and quantity columns hold 19 digits, 4 of them decimals, so 15 integer digits and amounts well past one billion. For larger amounts set `amount_precision` (up to 28, the precision of Python's default Decimal context) in config.toml, or on the config object before importing the models, as the column types are fixed when they are imported. The default stays at 19 rather than 28 because sums are computed in the same 28-digit Decimal context: columns of 28 digits could produce sums that are rounded silently. The setting applies to PostgreSQL and MySQL: SQLite stores amounts as floating point, which keeps about 15 significant digits whatever the setting, so use another database for larger amounts. `create_all` does not alter existing tables, so a database created with the old 13-digit default keeps 13-digit columns until you widen them yourself:
@@ -861,6 +896,17 @@ ALTER TABLE recycled
   ADD COLUMN destroyed_by_id INTEGER, ADD FOREIGN KEY (destroyed_by_id) REFERENCES user(id);
 ALTER TABLE transaction ADD COLUMN reverses_id INTEGER UNIQUE,
   ADD FOREIGN KEY (reverses_id) REFERENCES transaction(id);
+```
+
+3.1 created `period_status_change` without the User who made the change. If your table comes from 3.1, add that column too:
+
+```sql
+-- PostgreSQL
+ALTER TABLE period_status_change ADD COLUMN changed_by_id INTEGER REFERENCES "user"(id);
+
+-- MySQL and MariaDB
+ALTER TABLE period_status_change ADD COLUMN changed_by_id INTEGER,
+  ADD FOREIGN KEY (changed_by_id) REFERENCES user(id);
 ```
 
 Name the driver in PostgreSQL URLs, as SQLAlchemy takes a plain `postgresql://` URL to mean psycopg 3 rather than the psycopg2 driver of the `postgres` extra.

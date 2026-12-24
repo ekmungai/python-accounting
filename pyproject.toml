@@ -1,6 +1,6 @@
 [project]
 name = "python-accounting"
-version = "3.0.0"
+version = "3.1.0"
 description = "A python Double Entry Accounting Library"
 license = "MIT"
 authors = [{ name = "Edward Mungai", email = "emungai@microbooks.io" }]
@@ -16,12 +16,14 @@ mysql = ["mysqlclient (>=2.3.2,<3.0.0)"]
 postgres = ["psycopg2 (>=2.9.13,<3.0.0)"]
 
 [tool.poetry]
-packages = [{include = "python_accounting"}, {include = "config.toml"}]
+packages = [{include = "python_accounting"}]
 
 [tool.poetry.group.test.dependencies]
 pytest = "^9.2.0"
 hypothesis = "^6.0"
 pytest-cov = "^7.0.0"
+aiosqlite = "^0.22.1"
+greenlet = "^3.0"
 
 [tool.poetry.group.dev.dependencies]
 sphinx-autoapi = "^3.9.0"

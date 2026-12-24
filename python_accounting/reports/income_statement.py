@@ -13,6 +13,7 @@ Represents the financial performance of an Entity for a given period.
 from decimal import Decimal
 from datetime import datetime
 from enum import StrEnum
+from python_accounting.config import config as configuration
 from python_accounting.models import Account
 from python_accounting.reports.financial_statement import FinancialStatement
 from python_accounting.utils.dates import get_dates
@@ -25,18 +26,14 @@ class IncomeStatement(FinancialStatement):
     Accounts = StrEnum(
         "Accounts",
         {
-            a.name: a.value
-            for a in [
-                Account.AccountType.OPERATING_REVENUE,
-                Account.AccountType.NON_OPERATING_REVENUE,
-                Account.AccountType.OPERATING_EXPENSE,
-                Account.AccountType.DIRECT_EXPENSE,
-                Account.AccountType.OVERHEAD_EXPENSE,
-                Account.AccountType.OTHER_EXPENSE,
-            ]
+            account_type: Account.AccountType[account_type].value
+            for section in configuration.reports["income_statement"]["sections"].values()
+            for account_type in section["account_types"]
         },
     )
     """(Account.AccountType): The Account types allowed to be in included in the report."""
+
+    _is_for_a_period = True
 
     config = "income_statement"
     """(str): The configuration section for the report."""

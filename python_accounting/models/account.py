@@ -9,11 +9,12 @@
 Represents an Account, the basic unit of accounting that groups the transactions of an Entity.
 """
 import warnings
+from collections import defaultdict
 from decimal import Decimal
 from datetime import datetime
 from enum import StrEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship, aliased
-from sqlalchemy import String, ForeignKey, Enum, func, inspect, select, or_, exc
+from sqlalchemy import String, ForeignKey, Enum, case, func, inspect, select, or_, exc
 from python_accounting.models.recyclable import Recyclable
 from python_accounting.models.reporting_period import ReportingPeriod
 from python_accounting.mixins import IsolatingMixin
@@ -216,6 +217,78 @@ class Account(IsolatingMixin, Recyclable):
         )
 
     @staticmethod
+    def _bulk_balances(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        session, account_types, start_date, end_date, period_start, period_id
+    ) -> dict:
+        """
+        The opening balance and movement of every Account of the types, by Account id, as
+        `_balance_before` and `balance_movement` give them for one, in two queries whatever
+        the number of Accounts.
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Balance,
+            Ledger,
+        )
+
+        # The table rather than the model, whose recyclable row is not needed here.
+        accounts = Account.__table__
+        local = session.entity.currency_id is not None
+        debit = Balance.BalanceType.DEBIT
+
+        def scoped(query, model, account_id):
+            query = (
+                query.join(accounts, accounts.c.id == account_id)
+                .where(accounts.c.account_type.in_(account_types))
+                .where(accounts.c.entity_id == session.entity.id)
+                .where(model.entity_id == session.entity.id)
+            )
+            # Without a reporting Currency, only amounts in the Account's own count.
+            return (
+                query
+                if local
+                else query.where(model.currency_id == accounts.c.currency_id)
+            )
+
+        def signed(value, entry_type):
+            return (value or 0) if entry_type == debit else -(value or 0)
+
+        opening, movement = defaultdict(int), defaultdict(int)
+        amount = Balance.local_amount if local else Balance.amount
+        for account_id, entry_type, total in session.execute(
+            scoped(
+                select(Balance.account_id, Balance.balance_type, func.sum(amount)),
+                Balance,
+                Balance.account_id,
+            )
+            .where(Balance.reporting_period_id == period_id)
+            .group_by(Balance.account_id, Balance.balance_type)
+        ):
+            opening[account_id] += signed(total, entry_type)
+
+        amount = Ledger.local_amount if local else Ledger.amount
+        date = Ledger.transaction_date
+        for account_id, entry_type, before, during in session.execute(
+            scoped(
+                select(
+                    Ledger.post_account_id,
+                    Ledger.entry_type,
+                    func.sum(case((date < start_date, amount))),
+                    func.sum(case((date >= start_date, amount))),
+                ),
+                Ledger,
+                Ledger.post_account_id,
+            )
+            .where(date >= min(start_date, period_start))
+            .where(date <= end_date)
+            .group_by(Ledger.post_account_id, Ledger.entry_type)
+        ):
+            opening[account_id] += signed(before, entry_type)
+            movement[account_id] += signed(during, entry_type)
+        return {
+            id_: (opening[id_], movement[id_]) for id_ in opening.keys() | movement.keys()
+        }
+
+    @staticmethod
     def section_balances(
         session,
         account_types: list,
@@ -247,21 +320,28 @@ class Account(IsolatingMixin, Recyclable):
                 - currencies (set): The codes of the currencies of the Accounts summed.
         """
         balances = {"opening": 0, "movement": 0, "closing": 0, "categories": {}}
-        start_date, end_date, period_start, _ = get_dates(session, start_date, end_date)
+        start_date, end_date, period_start, period_id = get_dates(
+            session, start_date, end_date
+        )
         currencies = balances["currencies"] = set()
 
-        for account in session.scalars(
+        accounts = session.scalars(
             select(Account)
             .filter(Account.account_type.in_(account_types))
             # L5: explicit entity filter, so this query stays scoped to the
             # session entity even when the global loader filter is off
             # (ignore_isolation) or skipped for column/relationship loads.
             .filter(Account.entity_id == session.entity.id)
-        ).all():
-            account.opening = account._balance_before(  # pylint: disable=protected-access
-                session, start_date, period_start, local=True
+        ).all()
+        amounts = (
+            Account._bulk_balances(
+                session, account_types, start_date, end_date, period_start, period_id
             )
-            movement = account.balance_movement(session, start_date, end_date, local=True)
+            if accounts
+            else {}
+        )
+        for account in accounts:
+            account.opening, movement = amounts.get(account.id, (0, 0))
             account.closing = account.opening + movement if full_balance else movement
             # L7: the movement is stored with its true accounting sign.
             # The old code negated it here for the cashflow statement's
@@ -285,6 +365,9 @@ class Account(IsolatingMixin, Recyclable):
                 if category_id in balances["categories"]:
                     balances["categories"][category_id]["total"] += account.closing
                     balances["categories"][category_id]["accounts"].append(account)
+                    balances["categories"][category_id]["amounts"].append(
+                        (account, account.closing)
+                    )
                 else:
                     balances["categories"].update(
                         {
@@ -293,6 +376,9 @@ class Account(IsolatingMixin, Recyclable):
                                 "name": category_name,
                                 "total": account.closing,
                                 "accounts": [account],
+                                # The Account's own attributes change with the next
+                                # report in the session.
+                                "amounts": [(account, account.closing)],
                             }
                         }
                     )
