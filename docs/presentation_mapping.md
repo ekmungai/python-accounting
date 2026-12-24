@@ -96,15 +96,13 @@ reconciles opening cash plus net cash flow to closing cash
 cash flow equals the ending cash balance, and the ending balance
 agrees with the cashbook balance.
 
-Gap: investing and financing activities that moved no cash should be
-left out of the statement and disclosed separately (IAS 7.43;
-ASC 230-10-50-3). The library does not leave them out, because each
-section is calculated from movements in account balances. An asset
-bought with a loan or for shares appears as an investing outflow and a
-financing inflow; one bought on credit appears as an investing outflow
-and an operating inflow under Payables. Net cash flow is not affected.
-The preparer must remove these amounts from the sections they appear in
-and disclose them.
+Met: investing and financing activities that moved no cash are left out
+of the statement and listed below it (IAS 7.43; ASC 230-10-50-3), and
+exchange differences on foreign currency cash are shown apart from the
+cash flows (IAS 7.28; ASC 830-230-45-1). A supplier's bill for a
+non-current asset becomes an investing cash flow when a payment is
+assigned to it. A payment that is not assigned stays in the operating
+section.
 
 Left to the preparer: interest paid and income taxes paid are disclosed
 under ASC 230-10-50-2 and ASC 230-10-50-2A. They may sit in the notes

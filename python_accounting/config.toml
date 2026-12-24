@@ -203,6 +203,7 @@ CLOSING_BALANCE = "Closing Balance"
 OPERATING_CASH_FLOW.label = "Operating Cash Flow"
 OPERATING_CASH_FLOW.sub_sections = [
     "NET_PROFIT",
+    "NON_CASH_ITEMS",
     "PROVISIONS", 
     "RECEIVABLES", 
     "PAYABLES", 
@@ -227,6 +228,11 @@ NET_PROFIT.account_types = [
     "OVERHEAD_EXPENSE",
     "OTHER_EXPENSE",
 ]
+
+# Profit and losses that did not move cash: the other side is an investing or
+# financing account, or an exchange difference on cash. Not taken from account types.
+NON_CASH_ITEMS.label = "Non-cash Items"
+NON_CASH_ITEMS.account_types = []
 
 PROVISIONS.label = "Provisions" 
 PROVISIONS.account_types = ["CONTRA_ASSET"]

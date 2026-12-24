@@ -462,19 +462,19 @@ def test_cashflow_statement(session, entity, currency):
 
     statement = CashflowStatement(session)
 
-    # # totals
-    assert statement.totals["OPERATING_CASH_FLOW"] == 467.5
-    assert statement.totals["INVESTMENT_CASH_FLOW"] == -100
-    assert statement.totals["FINANCING_CASH_FLOW"] == 7
+    # The asset was bought on credit and not paid for, and the equity journal was between
+    # equity accounts and tax, so neither section had a cash flow.
+    assert statement.totals["OPERATING_CASH_FLOW"] == 374.5
+    assert statement.totals["INVESTMENT_CASH_FLOW"] == 0
+    assert statement.totals["FINANCING_CASH_FLOW"] == 0
     assert statement.totals["NET_CASH_FLOW"] == 374.5
 
     # # balances
     assert statement.balances["OPERATING_CASH_FLOW"]["Net Profit"] == 265
     assert statement.balances["OPERATING_CASH_FLOW"]["Receivables"] == -22
-    assert statement.balances["OPERATING_CASH_FLOW"]["Payables"] == 220
-    assert statement.balances["OPERATING_CASH_FLOW"]["Taxation"] == 4.5
-    assert statement.balances["INVESTMENT_CASH_FLOW"]["Non Current Assets"] == -100
-    assert statement.balances["FINANCING_CASH_FLOW"]["Equity"] == 7
+    assert statement.balances["OPERATING_CASH_FLOW"]["Payables"] == 120
+    assert statement.balances["OPERATING_CASH_FLOW"]["Taxation"] == 11.5
+    assert {"debit": "Non Current Asset", "credit": "Payable", "amount": 100} in statement.non_cash
     assert statement.balances["NET_CASH_FLOW"]["Beginning Cash Balance"] == 100
     assert statement.balances["NET_CASH_FLOW"]["Net Cash Flow"] == 374.5
 

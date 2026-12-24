@@ -514,16 +514,15 @@ print(cashflow_statement)
 Operating Cash Flow
     Net Profit                       120.0000
     Receivables                     -130.0000
-    Payables                         110.0000
+    Payables                          10.0000
     Taxation                          30.0000
                               _______________
-Total Operating Cash Flow            130.0000
+Total Operating Cash Flow             30.0000
 
 
 Investment Cash Flow
-    Non Current Assets              -100.0000 (Asset Purchase)
                               _______________
-Total Investment Cash Flow          -100.0000
+Total Investment Cash Flow                  0
 
 
 Financing Cash Flow
@@ -540,6 +539,9 @@ Ending Cash Balance                   30.0000
                               _______________
 Cashbook Balance                      30.0000
                               ===============
+
+Investing and Financing without Cash
+    Non Current Asset / Payable      100.0000 (asset purchase, not paid yet)
 ```
 
 ### Foreign currencies
