@@ -821,5 +821,5 @@ def test_year_end_statement_count_does_not_scale_with_accounts(
     assert len(carried) == len(CARRIED) + extra
     assert wide_build == base_build
     # Each Balance is validated and inserted on its own. One Account at a time, the
-    # balances alone took about 18 statements for each Account.
+    # balances alone took about 14 statements for each Account.
     assert wide_close - base_close <= 6 * extra
