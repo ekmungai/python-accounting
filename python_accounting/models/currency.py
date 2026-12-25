@@ -54,9 +54,10 @@ class Currency(IsolatingMixin, Recyclable):
 
         Raises:
             InvalidCurrencyError: If the name is empty, the code is not
-                three capital letters, or the Entity already has a
-                Currency with that code, deleted ones included, so a
-                restore cannot create a duplicate either.
+                three capital letters, as ISO 4217 codes are, or the
+                Entity already has a Currency with that code. A deleted
+                one counts, so a restore cannot create a duplicate
+                either; a destroyed one cannot be restored and does not.
             InvalidDecimalPlacesError: If the decimal places are not a whole number from 0
                 to 4, the scale of the amount columns.
 
@@ -67,13 +68,15 @@ class Currency(IsolatingMixin, Recyclable):
             raise InvalidCurrencyError("the name must not be empty.")
         if not isinstance(self.code, str) or not re.fullmatch(r"[A-Z]{3}", self.code):
             raise InvalidCurrencyError(
-                f"the code must be three capital letters, not {self.code!r}."
+                "the code must be three capital letters, as in ISO 4217, "
+                f"not {self.code!r}."
             )
         duplicate = session.scalar(
             select(Currency.id)
             .where(Currency.entity_id == self.entity_id)
             .where(Currency.code == self.code)
             .where(Currency.id != self.id)
+            .where(Currency.destroyed_at.is_(None))
             .execution_options(ignore_isolation=True, include_deleted=True)
         )
         pending = any(

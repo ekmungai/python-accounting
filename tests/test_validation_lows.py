@@ -203,6 +203,24 @@ def test_duplicate_currency_code_refused(session, entity, currency):
     session.rollback()
 
 
+def test_the_code_of_a_destroyed_currency_can_be_used_again(session, entity):
+    """A deleted Currency keeps its code, as it can be restored; a destroyed one cannot."""
+    euro = Currency(name="Euro", code="EUR", entity_id=entity.id)
+    session.add(euro)
+    session.commit()
+    session.delete(euro)
+    session.commit()
+    with pytest.raises(InvalidCurrencyError):
+        session.add(Currency(name="Euro Again", code="EUR", entity_id=entity.id))
+        session.flush()
+    session.rollback()
+
+    session.destroy(euro)
+    session.commit()
+    session.add(Currency(name="Euro Again", code="EUR", entity_id=entity.id))
+    session.commit()
+
+
 def test_same_currency_code_in_another_entity_allowed(session, entity, currency):
     """The duplicate check is per Entity: another Entity may use USD."""
     assert entity.id != currency.entity_id or currency.code == "USD"
@@ -231,6 +249,61 @@ def test_duplicate_user_email_refused(session, entity):
         session.add(User(name="Two", email="one@example.com", entity_id=entity.id))
         session.flush()
     session.rollback()
+
+
+@pytest.mark.parametrize("email", ["One@Example.com", "ONE@EXAMPLE.COM"])
+def test_user_emails_differing_in_capitals_are_duplicates(session, entity, email):
+    """Whether the other User is saved already or new in the same flush."""
+    session.add(User(name="One", email="one@example.com", entity_id=entity.id))
+    with pytest.raises(InvalidUserError):
+        session.add(User(name="Two", email=email, entity_id=entity.id))
+        session.flush()
+    session.rollback()
+
+    session.add(User(name="One", email="one@example.com", entity_id=entity.id))
+    session.commit()
+    with pytest.raises(InvalidUserError):
+        session.add(User(name="Two", email=email, entity_id=entity.id))
+        session.flush()
+    session.rollback()
+
+
+def test_disposing_an_engine_does_not_add_the_foreign_key_listener_again(tmp_path):
+    """A disposed engine's new pool has the listener of the old one."""
+    engine = create_engine(f"sqlite:///{tmp_path}/disposed.db")
+    for _ in range(3):
+        get_session(engine).close()
+        engine.dispose()
+    get_session(engine).close()
+    assert len(list(engine.pool.dispatch.checkout)) == 1
+    with engine.connect() as connection:
+        assert connection.execute(text("PRAGMA foreign_keys")).scalar() == 1
+    engine.dispose()
+
+
+def test_dropping_the_tables_of_a_sqlite_database_with_data(tmp_path):
+    """As the README says to: with the enforcement off on the connection that drops."""
+    engine = create_engine(f"sqlite:///{tmp_path}/dropped.db")
+    Base.metadata.create_all(engine)
+    with get_session(engine) as session:
+        entity = Entity(name="Test Entity")
+        session.add(entity)
+        session.commit()
+        currency = Currency(name="US Dollars", code="USD", entity_id=entity.id)
+        session.add(currency)
+        session.commit()
+        entity.currency_id = currency.id
+        session.commit()
+    with engine.connect() as connection:
+        assert connection.execute(text("PRAGMA foreign_keys")).scalar() == 1
+        connection.execute(text("PRAGMA foreign_keys=OFF"))
+        Base.metadata.drop_all(connection)
+        connection.commit()
+    with engine.connect() as connection:
+        assert not connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        ).all()
+    engine.dispose()
 
 
 @pytest.mark.parametrize(

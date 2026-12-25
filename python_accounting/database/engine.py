@@ -18,6 +18,12 @@ from python_accounting.config import config
 _FOREIGN_KEY_POOLS = weakref.WeakSet()
 
 
+def _foreign_keys_on(dbapi_connection, _record, _proxy) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
 def enable_sqlite_foreign_keys(db_engine) -> None:
     """
     Switch on foreign key enforcement for a SQLite engine.
@@ -28,7 +34,8 @@ def enable_sqlite_foreign_keys(db_engine) -> None:
     so connections pooled before this was called are covered too.
     Other dialects enforce foreign keys themselves and are left
     alone. Calling this twice on one engine does nothing the second
-    time.
+    time, also after `dispose`, which gives the engine a new pool
+    with the listeners of the old one.
 
     Args:
         db_engine: The database engine.
@@ -36,15 +43,11 @@ def enable_sqlite_foreign_keys(db_engine) -> None:
     if db_engine.dialect.name != "sqlite" or db_engine.pool in _FOREIGN_KEY_POOLS:
         return
     _FOREIGN_KEY_POOLS.add(db_engine.pool)
-
-    def _pragma(dbapi_connection, _record, _proxy) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
     # On the pool, so an engine wrapped by execution_options, which
     # has no info dict of its own, is covered as well.
-    event.listen(db_engine.pool, "checkout", _pragma)
+    # Not event.contains, which does not know the listeners a new pool took over.
+    if _foreign_keys_on not in list(db_engine.pool.dispatch.checkout):
+        event.listen(db_engine.pool, "checkout", _foreign_keys_on)
 
 
 database = config.database

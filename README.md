@@ -814,6 +814,21 @@ config.database["amount_precision"] = 28
 from python_accounting.models import Base  # import the models after setting it
 ```
 
+### SQLite and foreign keys
+
+SQLite only enforces foreign keys on connections that ask for it. `get_session` and `get_async_session` ask on every connection of the engine they are given, so a row cannot name a record that does not exist.
+
+The Entity and Currency tables refer to each other, so with foreign keys enforced `Base.metadata.drop_all(engine)` can fail on a SQLite database that holds data, with `FOREIGN KEY constraint failed`. To empty one, in tests for example, delete the file or switch the enforcement off on the connection that drops:
+
+```python
+from sqlalchemy import text
+
+with engine.connect() as connection:
+    connection.execute(text("PRAGMA foreign_keys=OFF"))
+    Base.metadata.drop_all(connection)
+    connection.commit()
+```
+
 ### Upgrading a database
 
 New versions add tables and columns, and `create_all` does not alter tables that already exist. After installing a new version, list what your database lacks, with the SQL that adds it:

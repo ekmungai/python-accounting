@@ -13,7 +13,7 @@ Represents an authenicatable User with access to an Entity.
 import re
 
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import String, select
+from sqlalchemy import String, func, select
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.exceptions import InvalidUserError
 from .base import Base
@@ -40,8 +40,9 @@ class User(IsolatingMixin, Base):
         Raises:
             InvalidUserError: If the name is empty, the email does not
                 look like an email address, or the Entity already has
-                a User with that email. The same email in another
-                Entity is a different User and is allowed.
+                a User with that email, whatever its capitals. The
+                same email in another Entity is a different User and
+                is allowed.
 
         Returns:
             None
@@ -57,7 +58,7 @@ class User(IsolatingMixin, Base):
         duplicate = session.scalar(
             select(User.id)
             .where(User.entity_id == self.entity_id)
-            .where(User.email == self.email)
+            .where(func.lower(User.email) == self.email.lower())
             .where(User.id != self.id)
             .execution_options(ignore_isolation=True)
         )
@@ -65,7 +66,8 @@ class User(IsolatingMixin, Base):
             other is not self
             and isinstance(other, User)
             and other.entity_id == self.entity_id
-            and other.email == self.email
+            and isinstance(other.email, str)
+            and other.email.lower() == self.email.lower()
             for other in session.new
         )
         if duplicate is not None or pending:
