@@ -33,7 +33,7 @@ class IncomeStatement(FinancialStatement):
     )
     """(Account.AccountType): The Account types allowed to be in included in the report."""
 
-    _is_for_a_period = True
+    is_for_a_period = True
 
     config = "income_statement"
     """(str): The configuration section for the report."""

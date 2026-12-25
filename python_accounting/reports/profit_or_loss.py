@@ -33,7 +33,7 @@ class StatementOfProfitOrLoss(FinancialStatement):
     their Accounts by name.
     """
 
-    _is_for_a_period = True
+    is_for_a_period = True
 
     config = "profit_or_loss"
     """(str): The configuration section for the report."""

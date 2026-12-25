@@ -27,13 +27,10 @@ Met: the library produces these statements. `BalanceSheet`,
 `CashflowStatement`, and `StatementOfChangesInEquity` each take a period and print in the
 presentation described below.
 
-Gap: there is no comparative column. Any prior period can be re-run
-from the ledger, since every report takes a start and end date, and
-US GAAP does not require comparatives. IFRS does require comparative
-information (IAS 1.38), including a third statement of financial
-position on a retrospective restatement or reclassification
-(IAS 1.40A), so an IFRS preparer presents the prior period alongside
-the current one from a second run of the same report.
+Met: `ComparativeStatement` presents any of them next to the preceding
+period (IAS 1.38), or more of them, such as the third statement of
+financial position on a retrospective restatement (IAS 1.40A). US GAAP
+does not require comparatives.
 
 Left to the preparer: the notes, including significant accounting
 policies (IAS 1.10(e)), and the judgements behind them: materiality,
