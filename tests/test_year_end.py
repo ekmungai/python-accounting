@@ -25,6 +25,7 @@ from python_accounting.models import (
     Assignment,
     Balance,
     Currency,
+    Entity,
     ExchangeRate,
     LineItem,
     ReportingPeriod,
@@ -690,8 +691,6 @@ def test_grouped_closing_balances_match_per_account_with_foreign_currency(
 
 def test_grouped_closing_balances_match_entity_without_reporting_currency(session):
     """Entities without a reporting currency carry native amounts as local_amount too."""
-    from python_accounting.models import Entity
-
     entity = Entity(name="No Reporting Currency", year_start=1)
     session.add(entity)
     session.flush()
@@ -757,10 +756,14 @@ def test_grouped_closing_balances_match_entity_without_reporting_currency(sessio
 
 
 def test_year_end_statement_count_does_not_scale_with_accounts(
-    engine, session, entity, currency, periods, accounts, books
+    engine, session, entity, currency, periods, accounts, books, post_document
 ):
-    """YearEnd() and close() run a constant number of SQL statements as Accounts grow."""
-    assert books and periods
+    """
+    Working the balances out takes the same number of SQL statements however many
+    Accounts have one. Closing adds only what it takes to write each one's Balance.
+    """
+    assert books
+    previous, current = periods
     earnings_id = accounts["earnings"].id
 
     def count_statements(fn):
@@ -783,23 +786,40 @@ def test_year_end_statement_count_does_not_scale_with_accounts(
     base_close, _ = count_statements(lambda: base_year_end.close(session))
     session.rollback()
 
-    for idx in range(15):
-        session.add(
-            Account(
-                name=f"extra_bank_{idx}",
-                account_type=Account.AccountType.BANK,
-                currency_id=currency.id,
-                entity_id=entity.id,
-            )
+    # 15 more Accounts, each with a balance of its own to carry forward.
+    current.status = Status.ADJUSTING
+    session.flush()
+    previous.status = Status.OPEN
+    session.commit()
+    extra = 15
+    for idx in range(extra):
+        account = Account(
+            name=f"extra_bank_{idx}",
+            account_type=Account.AccountType.BANK,
+            currency_id=currency.id,
+            entity_id=entity.id,
         )
+        session.add(account)
+        session.commit()
+        post_document(
+            JournalEntry,
+            accounts["capital"],
+            account,
+            datetime(LAST_YEAR, 6, 1),
+            str(10 + idx),
+        )
+    previous.status = Status.ADJUSTING
+    session.flush()
+    current.status = Status.OPEN
     session.commit()
 
     wide_build, wide_year_end = count_statements(
         lambda: YearEnd(session, LAST_YEAR, earnings_id)
     )
-    wide_close, _ = count_statements(lambda: wide_year_end.close(session))
+    wide_close, carried = count_statements(lambda: wide_year_end.close(session))
 
+    assert len(carried) == len(CARRIED) + extra
     assert wide_build == base_build
-    assert wide_close == base_close
-    assert wide_build < 60
-    assert wide_close < 100
+    # Each Balance is validated and inserted on its own. One Account at a time, the
+    # balances alone took about 18 statements for each Account.
+    assert wide_close - base_close <= 6 * extra
