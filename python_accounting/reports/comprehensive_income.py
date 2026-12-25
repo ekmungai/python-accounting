@@ -34,7 +34,7 @@ class StatementOfComprehensiveIncome(FinancialStatement):
     revaluation surplus to retained earnings is left out.
     """
 
-    _is_for_a_period = True
+    is_for_a_period = True
 
     config = "comprehensive_income"
     """(str): The configuration section for the report."""
