@@ -1,5 +1,11 @@
 ## Unreleased
 
+### Changed
+
+- `YearEnd` works out the closing balances of all Accounts in two
+  queries, where it ran about 14 for each Account, both when it is
+  built and again in `close`. The balances are the same.
+
 ### Fixes
 
 - Small validation gaps are closed. An empty or non-string hashing
