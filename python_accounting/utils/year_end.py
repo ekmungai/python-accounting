@@ -17,11 +17,12 @@ An Account is carried forward as one total, in its own Currency and in the repor
 Currency. Outstanding invoices, bills, receipts and payments need no entry in the new
 period: the originals stay open and can be cleared there.
 """
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import inspect, select, update
+from sqlalchemy import case, func, inspect, select, update
 
 from python_accounting.exceptions import YearEndError
 from python_accounting.models import (
@@ -34,6 +35,7 @@ from python_accounting.models import (
 )
 from python_accounting.models.balance import CARRYING_FORWARD
 from python_accounting.reports import BalanceSheet, IncomeStatement
+from python_accounting.utils.dates import get_dates
 
 ZERO = Decimal(0)
 
@@ -117,8 +119,7 @@ class YearEnd:
         self.net_profit = Decimal(
             IncomeStatement.net_profit(session, None, self.end_date)
         )
-        carried = {}
-        for account in session.scalars(
+        accounts = session.scalars(
             select(Account)
             .where(Account.entity_id == self.entity.id)
             .where(
@@ -127,12 +128,8 @@ class YearEnd:
                 )
             )
             .order_by(Account.account_code, Account.id)
-        ).all():
-            carried[account.id] = CarriedBalance(
-                account,
-                Decimal(account.closing_balance(session, self.end_date)),
-                Decimal(account.closing_balance(session, self.end_date, local=True)),
-            )
+        ).all()
+        carried = self._closing_balances(session, accounts)
         earnings = carried[self.retained_earnings.id]
         carried[self.retained_earnings.id] = replace(
             earnings,
@@ -150,6 +147,64 @@ class YearEnd:
                 f"its debits and credits differ by {abs(difference)}. Check its opening "
                 "Balances."
             )
+
+    def _closing_balances(self, session, accounts) -> dict:
+        if not accounts:
+            return {}
+        bounds = get_dates(session, None, self.end_date)
+        native = defaultdict(lambda: ZERO)
+        local = defaultdict(lambda: ZERO)
+        for model, criteria in (
+            (Balance, (Balance.reporting_period_id == bounds[3],)),
+            (
+                Ledger,
+                (Ledger.transaction_date >= bounds[0], Ledger.transaction_date <= bounds[1]),
+            ),
+        ):
+            self._add_grouped_sums(session, model, criteria, (native, local))
+        reporting_id = self.entity.currency_id
+        carried = {}
+        for account in accounts:
+            amount = (
+                local[account.id]
+                if reporting_id is not None and account.currency_id == reporting_id
+                else native[account.id]
+            )
+            local_amount = amount if reporting_id is None else local[account.id]
+            carried[account.id] = CarriedBalance(account, amount, local_amount)
+        return carried
+
+    def _add_grouped_sums(self, session, model, criteria, totals) -> None:
+        acct_tbl = Account.__table__
+        account_col, type_col = (
+            (model.account_id, model.balance_type)
+            if model is Balance
+            else (model.post_account_id, model.entry_type)
+        )
+        rows = session.execute(
+            select(
+                account_col,
+                type_col,
+                func.sum(  # pylint: disable=not-callable
+                    case((model.currency_id == acct_tbl.c.currency_id, model.amount))
+                ),
+                func.sum(model.local_amount),  # pylint: disable=not-callable
+            )
+            .join(acct_tbl, acct_tbl.c.id == account_col)
+            .where(
+                acct_tbl.c.account_type.in_(
+                    [Account.AccountType[kind.name] for kind in BalanceSheet.Accounts]
+                )
+            )
+            .where(acct_tbl.c.entity_id == self.entity.id)
+            .where(model.entity_id == self.entity.id)
+            .where(*criteria)
+            .group_by(account_col, type_col)
+        )
+        for row in rows:
+            sign = Decimal(1) if row[1] == Balance.BalanceType.DEBIT else Decimal(-1)
+            totals[0][row[0]] += Decimal(row[2] or 0) * sign
+            totals[1][row[0]] += Decimal(row[3] or 0) * sign
 
     def drafts(self, session) -> list:
         """
