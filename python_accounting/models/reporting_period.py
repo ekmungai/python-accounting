@@ -84,8 +84,16 @@ class ReportingPeriod(IsolatingMixin, Recyclable):
 
         month, year = date.month, date.year
         # An Entity that has not been flushed yet has no year_start; the
-        # column default is January.
-        year_start = 1 if entity.year_start is None else entity.year_start
+        # column default is January. An invalid one is refused when
+        # the Entity is saved; until then January keeps this from
+        # crashing on it.
+        year_start = entity.year_start
+        if (
+            isinstance(year_start, bool)
+            or not isinstance(year_start, int)
+            or not 1 <= year_start <= 12
+        ):
+            year_start = 1
         return year if month >= year_start else year - 1
 
     @staticmethod

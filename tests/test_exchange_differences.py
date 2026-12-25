@@ -20,6 +20,7 @@ import pytest
 
 from python_accounting.exceptions import (
     ExchangeDifferenceDateError,
+    InvalidAssignmentDateError,
     InvalidAssignmentCurrencyError,
     InvalidExchangeDifferencesAccountError,
     MissingExchangeDifferencesAccountError,
@@ -334,7 +335,8 @@ def test_partial_clearances_add_up_to_the_posted_amounts(session, books):
 def test_assignment_date_must_take_a_journal_entry(session, entity, books, case):
     """The difference is dated on the Assignment date, so an Assignment with a
     difference is refused, before anything is written, on a date no Journal
-    Entry can take. At equal rates the same date is accepted."""
+    Entry can take. At equal rates the date is still refused: it is
+    before the invoice, in no Reporting Period, or in a closed one."""
     year = datetime.now().year
     if case == "period start":
         date = ReportingPeriod.get_period(session, datetime.now()).interval()["start"]
@@ -357,4 +359,6 @@ def test_assignment_date_must_take_a_journal_entry(session, entity, books, case)
     assert books["exchange"].closing_balance(session) == 0
 
     invoice, receipt = _sale(session, books, "1.1", "1.1")
-    assert _assign(session, receipt, invoice, "100", date).exchange_difference_id is None
+    with pytest.raises(InvalidAssignmentDateError):
+        _assign(session, receipt, invoice, "100", date)
+    session.rollback()

@@ -25,6 +25,20 @@
   (`InvalidCurrencyError`, `InvalidUserError`). Infinity, NaN and
   boolean amounts, quantities and rates are refused with
   `InvalidAmountError`, as floats already were.
+- Report date ranges are validated: an end date before the start
+  date and a range spanning two Reporting Periods are refused
+  instead of producing figures that mix periods. A start date
+  before the first Reporting Period stays allowed.
+  `Balance.opening_trial_balance` and `Category.account_balances`
+  refuse to add amounts in different currencies, as the statements
+  already did. A compound Journal Entry main amount cannot be
+  negative. An Assignment cannot be dated before the calendar day
+  of the document it clears, or in a closed Reporting Period, and
+  a zero Assignment is refused. Account codes are not reissued
+  after an Account is deleted or destroyed. An Entity's name,
+  `year_start`, flags and locale are validated, and its reporting
+  Currency, exchange differences Account and current Reporting
+  Period must belong to it.
 
 ## 3.3.0 - 2026-12-24
 

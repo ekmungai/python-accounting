@@ -18,6 +18,7 @@ from python_accounting.exceptions import (
     MissingMainAccountAmountError,
     UnbalancedTransactionError,
     InvalidTaxChargeError,
+    NegativeValueError,
 )
 
 
@@ -83,6 +84,11 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
         check_amount(
             self.main_account_amount, self.__class__.__name__, "main_account_amount"
         )
+
+        if self.main_account_amount is not None and self.main_account_amount < 0:
+            raise NegativeValueError(
+                self.__class__.__name__, "main_account_amount"
+            )
 
         if self.compound:
             if not self.main_account_amount:
