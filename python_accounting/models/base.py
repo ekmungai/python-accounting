@@ -10,6 +10,7 @@ Represents the Base class for accounting models.
 
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from sqlalchemy import DateTime, MetaData
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.types import DECIMAL
@@ -18,6 +19,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, declared_attr, validates
 from sqlalchemy.sql.expression import FunctionElement
 from python_accounting.config import config
+from python_accounting.exceptions import FloatAmountError, InvalidAmountError
 
 
 class UtcNow(FunctionElement):  # pylint: disable=abstract-method,too-many-ancestors
@@ -74,6 +76,43 @@ class UtcDateTime(TypeDecorator):  # pylint: disable=abstract-method,too-many-an
         if value is not None and value.tzinfo is not None:
             return value.astimezone(timezone.utc).replace(tzinfo=None)
         return value
+
+
+def check_amount(value, classname, attribute="amount") -> None:
+    """
+    Refuse a value that cannot be an amount, quantity or rate.
+
+    A float is refused as before, naming the field, rather than being
+    coerced silently: Decimal(float) would carry the exact binary
+    expansion into the money value. A boolean is not an amount even
+    though Python counts True as 1, and Infinity and NaN would poison
+    every total they entered. None is left to the caller, whose field
+    may be optional.
+
+    Args:
+        value: The value given for the field.
+        classname (str): The model in question.
+        attribute (str): The field name.
+
+    Raises:
+        FloatAmountError: If the value is a float.
+        InvalidAmountError: If the value is a boolean or not finite.
+    """
+    if isinstance(value, bool):
+        raise InvalidAmountError(classname, attribute, "cannot be a boolean")
+    if isinstance(value, float):
+        raise FloatAmountError(classname, attribute)
+    if isinstance(value, str):
+        # Rates accept strings and convert with Decimal(value), so
+        # "Infinity" and "NaN" must be refused here as well.
+        try:
+            value = Decimal(value)
+        except InvalidOperation:
+            raise InvalidAmountError(
+                classname, attribute, "must be a finite number"
+            ) from None
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise InvalidAmountError(classname, attribute, "must be a finite number")
 
 
 def amount_type() -> DECIMAL:

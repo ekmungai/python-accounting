@@ -6,6 +6,26 @@
   queries, where it ran about 14 for each Account, both when it is
   built and again in `close`. The balances are the same.
 
+### Fixes
+
+- Small validation gaps are closed. An empty or non-string hashing
+  salt is refused by `configure_hashing` and when `config.toml`
+  loads, keyed or not; keyed hashes already refused a blank salt.
+  An Account naming a Category of another Entity, or one that
+  does not exist, raises `InvalidCategoryError` instead of crashing.
+  SQLite connections from `get_session` and `get_async_session`
+  enforce foreign keys, so orphan rows no longer commit. With
+  them enforced, `Base.metadata.drop_all` can fail on a SQLite
+  database that holds data; the README's SQLite and foreign keys
+  section has the way around it. A Currency code must be three
+  capital letters, as ISO 4217 codes are, and unique within its
+  Entity, unless the other Currency was destroyed. A User email
+  must look like an email address and be unique within its Entity,
+  whatever its capitals
+  (`InvalidCurrencyError`, `InvalidUserError`). Infinity, NaN and
+  boolean amounts, quantities and rates are refused with
+  `InvalidAmountError`, as floats already were.
+
 ## 3.3.0 - 2026-12-24
 
 ### Added

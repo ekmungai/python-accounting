@@ -15,6 +15,7 @@ from sqlalchemy.orm.session import Session
 
 from python_accounting.exceptions import MissingSessionEntityError
 from python_accounting.models import Entity
+from python_accounting.database.engine import enable_sqlite_foreign_keys
 from python_accounting.database.session_overrides import SessionOverridesMixin
 from python_accounting.database.accounting_functions import AccountingFunctionsMixin
 from python_accounting.database.event_listeners import (
@@ -82,6 +83,7 @@ def get_session(engine, entity_id: int = None) -> AccountingSession:
 
     """
 
+    enable_sqlite_foreign_keys(engine)
     session = AccountingSession(bind=engine, info=_info(engine))
     if entity_id is not None:
         entity = session.get(Entity, entity_id)
@@ -118,6 +120,7 @@ def get_async_session(engine) -> "AsyncSession":
         AsyncSession,
     )
 
+    enable_sqlite_foreign_keys(engine.sync_engine)
     return AsyncSession(
         bind=engine,
         sync_session_class=AccountingSession,

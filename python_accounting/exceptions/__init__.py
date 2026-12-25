@@ -908,3 +908,61 @@ class CrossEntityWriteError(AccountingExeption):
             "administration."
         )
         super().__init__()
+
+
+class InvalidAmountError(AccountingExeption):
+    """
+    An amount, quantity or rate that is not a usable number.
+
+    Infinity and NaN would poison every total they entered, and a
+    boolean is not an amount even though Python counts True as 1.
+    Floats keep their own FloatAmountError.
+
+    Args:
+        classname (DeclarativeBase): The model in question.
+        attribute: The model attribute that must be a finite number.
+        reason (str): Why the value cannot be used.
+    """
+
+    def __init__(self, classname, attribute, reason) -> None:
+        self.message = f"{classname} {attribute} {reason}."
+        super().__init__()
+
+
+class InvalidCategoryError(AccountingExeption):
+    """The Category named by an Account does not belong to its Entity.
+
+    Args:
+        category_id (int): The id of the Category that was named.
+    """
+
+    def __init__(self, category_id) -> None:
+        self.message = (
+            f"Category {category_id} was not found for this Entity. "
+            "An Account's Category must belong to the same Entity."
+        )
+        super().__init__()
+
+
+class InvalidCurrencyError(AccountingExeption):
+    """A Currency code or name that cannot be used, or a duplicate code.
+
+    Args:
+        reason (str): Why the Currency cannot be saved.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid Currency: {reason}"
+        super().__init__()
+
+
+class InvalidUserError(AccountingExeption):
+    """A User name or email that cannot be used, or a duplicate email.
+
+    Args:
+        reason (str): Why the User cannot be saved.
+    """
+
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid User: {reason}"
+        super().__init__()

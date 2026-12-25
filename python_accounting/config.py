@@ -114,6 +114,14 @@ def check_strong_algorithm(algorithm) -> None:
         raise WeakHashingAlgorithmError(algorithm, STRONG_ALGORITHMS)
 
 
+def _check_salt(salt) -> None:
+    if not isinstance(salt, str) or not salt.strip():
+        raise ValueError(
+            "The hashing salt must be a non-empty string. Generate one, "
+            "for example with secrets.token_hex(32), and keep it secret."
+        )
+
+
 class Config:
     """
     Python Accounting configuration class.
@@ -238,6 +246,7 @@ class Config:
             for k, v in configuration.items():
                 setattr(self, k, v)
         _check_chain(self.hashing.get("chain", "legacy"))
+        _check_salt(self.hashing.get("salt"))
         check_algorithm(self.hashing["algorithm"])
         check_keyed(self.hashing.get("keyed", False), self.hashing["salt"])
 
@@ -277,10 +286,12 @@ class Config:
             Defaults to False.
 
         Raises:
-            ValueError: If the chain is not 'legacy' or 'entity', hashlib has no algorithm of
-                that name, or `keyed` is not a bool or is True with the demonstration salt.
+            ValueError: If the chain is not 'legacy' or 'entity', the salt is empty
+                or not a string, hashlib has no algorithm of that name, or `keyed`
+                is not a bool or is True with the demonstration salt.
         """
         _check_chain(chain)
+        _check_salt(salt)
         check_algorithm(algorithm)
         check_keyed(keyed, salt)
         self.hashing["salt"] = salt

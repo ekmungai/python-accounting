@@ -12,12 +12,12 @@ This is the most powerful Transaction in the entire system, capable of
 """
 from typing import Any
 from python_accounting.models import Transaction
+from python_accounting.models.base import check_amount
 from python_accounting.mixins import AssigningMixin, ClearingMixin
 from python_accounting.exceptions import (
     MissingMainAccountAmountError,
     UnbalancedTransactionError,
     InvalidTaxChargeError,
-    FloatAmountError,
 )
 
 
@@ -80,8 +80,9 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
 
         # L2: a float main account amount is rejected, as a float Line
         # Item amount is, before the balance check compares it.
-        if isinstance(self.main_account_amount, float):
-            raise FloatAmountError(self.__class__.__name__, "main_account_amount")
+        check_amount(
+            self.main_account_amount, self.__class__.__name__, "main_account_amount"
+        )
 
         if self.compound:
             if not self.main_account_amount:
