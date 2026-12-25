@@ -15,3 +15,4 @@ docs/_build/
 credentials.json
 credentials/
 config.local.toml
+.coverage
