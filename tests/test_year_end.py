@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from python_accounting.database.session import get_session
 from python_accounting.exceptions import (
@@ -25,6 +25,7 @@ from python_accounting.models import (
     Assignment,
     Balance,
     Currency,
+    Entity,
     ExchangeRate,
     LineItem,
     ReportingPeriod,
@@ -617,3 +618,208 @@ def test_a_closing_waits_for_a_posting_under_way(
         "supplier": Decimal(-150),
         "earnings": Decimal(-150),
     }
+
+
+def test_grouped_closing_balances_match_per_account_with_foreign_currency(
+    session, entity, currency, periods, accounts, books
+):
+    """Grouped closing balances match Account.closing_balance, including foreign currency."""
+    assert books and periods
+    entity.currency_id = currency.id
+    entity.multi_currency = True
+    foreign = Currency(name="Euro", code="EUR", entity_id=entity.id)
+    session.add(foreign)
+    session.flush()
+    rate = ExchangeRate(
+        currency_id=foreign.id,
+        entity_id=entity.id,
+        rate=Decimal("1.25"),
+        valid_from=datetime(LAST_YEAR, 1, 1),
+    )
+    eur_bank = Account(
+        name="eur_bank",
+        account_type=Account.AccountType.BANK,
+        currency_id=foreign.id,
+        entity_id=entity.id,
+    )
+    session.add_all([rate, eur_bank])
+    session.flush()
+    entry = JournalEntry(
+        narration="EUR deposit",
+        transaction_date=datetime(LAST_YEAR, 7, 1),
+        account_id=eur_bank.id,
+        currency_id=foreign.id,
+        entity_id=entity.id,
+    )
+    session.add(entry)
+    session.flush()
+    line = LineItem(
+        narration="EUR capital",
+        account_id=accounts["capital"].id,
+        amount=Decimal(100),
+        entity_id=entity.id,
+    )
+    session.add(line)
+    session.flush()
+    entry.line_items.add(line)
+    session.flush()
+    entry.post(session)
+    session.commit()
+
+    year_end = YearEnd(session, LAST_YEAR, accounts["earnings"].id)
+    by_id = {line.account.id: line for line in year_end.balances}
+    bs_types = [Account.AccountType[kind.name] for kind in BalanceSheet.Accounts]
+    bs_accounts = session.scalars(
+        select(Account)
+        .where(Account.entity_id == entity.id)
+        .where(Account.account_type.in_(bs_types))
+    ).all()
+    for account in bs_accounts:
+        expected_native = Decimal(account.closing_balance(session, year_end.end_date))
+        expected_local = Decimal(
+            account.closing_balance(session, year_end.end_date, local=True)
+        )
+        if account.id == accounts["earnings"].id:
+            expected_native -= year_end.net_profit
+            expected_local -= year_end.net_profit
+        if expected_native == 0 and expected_local == 0:
+            assert account.id not in by_id
+        else:
+            assert by_id[account.id].amount == expected_native
+            assert by_id[account.id].local_amount == expected_local
+
+
+def test_grouped_closing_balances_match_entity_without_reporting_currency(session):
+    """Entities without a reporting currency carry native amounts as local_amount too."""
+    entity = Entity(name="No Reporting Currency", year_start=1)
+    session.add(entity)
+    session.flush()
+    session.entity = entity
+    usd = Currency(name="US Dollar", code="USD", entity_id=entity.id)
+    curr = entity.reporting_period
+    curr.period_count = 2
+    curr.status = Status.ADJUSTING
+    session.flush()
+    prev = ReportingPeriod(
+        calendar_year=LAST_YEAR,
+        period_count=1,
+        status=Status.OPEN,
+        entity_id=entity.id,
+    )
+    session.add_all([usd, prev])
+    session.flush()
+    bank = Account(
+        name="cash",
+        account_type=Account.AccountType.BANK,
+        currency_id=usd.id,
+        entity_id=entity.id,
+    )
+    equity = Account(
+        name="equity",
+        account_type=Account.AccountType.EQUITY,
+        currency_id=usd.id,
+        entity_id=entity.id,
+    )
+    session.add_all([bank, equity])
+    session.flush()
+    entry = JournalEntry(
+        narration="Seed",
+        transaction_date=datetime(LAST_YEAR, 3, 1),
+        account_id=equity.id,
+        currency_id=usd.id,
+        entity_id=entity.id,
+    )
+    session.add(entry)
+    session.flush()
+    line = LineItem(
+        narration="Deposit",
+        account_id=bank.id,
+        amount=Decimal(250),
+        entity_id=entity.id,
+    )
+    session.add(line)
+    session.flush()
+    entry.line_items.add(line)
+    session.flush()
+    entry.post(session)
+    prev.status = Status.ADJUSTING
+    session.flush()
+    curr.status = Status.OPEN
+    session.commit()
+
+    year_end = YearEnd(session, LAST_YEAR, equity.id)
+    by_id = {row.account.id: row for row in year_end.balances}
+    for acct in (bank, equity):
+        expected = Decimal(acct.closing_balance(session, year_end.end_date))
+        assert by_id[acct.id].amount == expected
+        assert by_id[acct.id].local_amount == expected
+
+
+def test_year_end_statement_count_does_not_scale_with_accounts(
+    engine, session, entity, currency, periods, accounts, books, post_document
+):
+    """
+    Working the balances out takes the same number of SQL statements however many
+    Accounts have one. Closing adds only what it takes to write each one's Balance.
+    """
+    assert books
+    previous, current = periods
+    earnings_id = accounts["earnings"].id
+
+    def count_statements(fn):
+        count = 0
+
+        def listener(_conn, _cursor, _stmt, _params, _ctx, _many):
+            nonlocal count
+            count += 1
+
+        event.listen(engine, "before_cursor_execute", listener)
+        try:
+            result = fn()
+        finally:
+            event.remove(engine, "before_cursor_execute", listener)
+        return count, result
+
+    base_build, base_year_end = count_statements(
+        lambda: YearEnd(session, LAST_YEAR, earnings_id)
+    )
+    base_close, _ = count_statements(lambda: base_year_end.close(session))
+    session.rollback()
+
+    # 15 more Accounts, each with a balance of its own to carry forward.
+    current.status = Status.ADJUSTING
+    session.flush()
+    previous.status = Status.OPEN
+    session.commit()
+    extra = 15
+    for idx in range(extra):
+        account = Account(
+            name=f"extra_bank_{idx}",
+            account_type=Account.AccountType.BANK,
+            currency_id=currency.id,
+            entity_id=entity.id,
+        )
+        session.add(account)
+        session.commit()
+        post_document(
+            JournalEntry,
+            accounts["capital"],
+            account,
+            datetime(LAST_YEAR, 6, 1),
+            str(10 + idx),
+        )
+    previous.status = Status.ADJUSTING
+    session.flush()
+    current.status = Status.OPEN
+    session.commit()
+
+    wide_build, wide_year_end = count_statements(
+        lambda: YearEnd(session, LAST_YEAR, earnings_id)
+    )
+    wide_close, carried = count_statements(lambda: wide_year_end.close(session))
+
+    assert len(carried) == len(CARRIED) + extra
+    assert wide_build == base_build
+    # Each Balance is validated and inserted on its own. One Account at a time, the
+    # balances alone took about 14 statements for each Account.
+    assert wide_close - base_close <= 6 * extra
