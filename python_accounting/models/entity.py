@@ -86,9 +86,9 @@ class Entity(Recyclable):
                 not a month number, a flag is not a boolean, the
                 locale is empty, or the reporting Currency, exchange
                 differences Account or current Reporting Period
-                belongs to another Entity or does not exist. Fields
-                left unset take their column defaults and are not
-                checked here.
+                being set belongs to another Entity, is deleted or
+                does not exist. Fields left unset take their column
+                defaults and are not checked here.
 
         Returns:
             None
@@ -118,11 +118,22 @@ class Entity(Recyclable):
         ):
             raise InvalidEntityError("the locale must not be empty.")
 
-        for field, model in (
-            ("currency_id", Currency),
-            ("exchange_differences_account_id", Account),
-            ("reporting_period_id", ReportingPeriod),
-        ):
+        # Only a reference that is being set is checked. One that was
+        # saved before and whose record was deleted since must not
+        # stop the Entity from being saved: the session saves it when
+        # it starts each new Reporting Period.
+        references = {
+            "currency_id": Currency,
+            "exchange_differences_account_id": Account,
+            "reporting_period_id": ReportingPeriod,
+        }
+        fields = (
+            references
+            if self.id is None
+            else self.changed_fields(session, *references)
+        )
+        for field in fields:
+            model = references[field]
             target_id = getattr(self, field)
             if target_id is None:
                 continue

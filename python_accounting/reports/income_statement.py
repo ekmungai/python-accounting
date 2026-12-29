@@ -41,7 +41,10 @@ class IncomeStatement(FinancialStatement):
     def __init__(
         self, session, start_date: datetime = None, end_date: datetime = None
     ) -> None:
-        self.start_date, self.end_date, _, _ = get_dates(session, start_date, end_date)
+        # Movements alone: the range may span Reporting Periods.
+        self.start_date, self.end_date, _, _ = get_dates(
+            session, start_date, end_date, single_period=False
+        )
         super().__init__(session)
 
         self._get_sections(self.start_date, self.end_date, False)

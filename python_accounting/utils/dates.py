@@ -17,7 +17,28 @@ from python_accounting.exceptions import (
 from python_accounting.models.reporting_period import ReportingPeriod
 
 
-def get_dates(session, start_date: datetime = None, end_date: datetime = None) -> tuple:
+def _check_single_period(session, start_date, period) -> None:
+    try:
+        start_period = ReportingPeriod.get_period(session, start_date)
+    except MissingReportingPeriodError:
+        # Only the end date has to be within a Reporting Period:
+        # a start before the first period is a movement range
+        # with nothing before it, and stays allowed.
+        return
+    if start_period.id != period.id:
+        raise InvalidReportDateError(
+            "the start and end dates are in different Reporting "
+            "Periods. Figures with opening balances cover one "
+            "Reporting Period at a time."
+        )
+
+
+def get_dates(
+    session,
+    start_date: datetime = None,
+    end_date: datetime = None,
+    single_period: bool = True,
+) -> tuple:
     """
     Returns the dates of a report given the inputs provided.
 
@@ -26,14 +47,19 @@ def get_dates(session, start_date: datetime = None, end_date: datetime = None) -
         start_date (`datetime`, optional): The start date. Defaults to the start of
             the Reporting Period containing the end date.
         end_date (`datetime`, optional): The end date. Defaults to today.
+        single_period (bool): Whether the start date must be in the end date's
+            Reporting Period. True for figures that include opening balances,
+            which come from the end date's period. False for movements alone,
+            which add up correctly over any range. Defaults to True.
 
     Raises:
         MissingReportingPeriodError: If no Reporting Period contains
             the end date.
         InvalidReportDateError: If the end date is before the start
-            date, or the range spans two Reporting Periods. Opening
-            balances are taken from the end date's period, so a range
-            starting in an earlier one would mix periods silently.
+            date, or, with `single_period`, the range spans two
+            Reporting Periods. Opening balances are taken from the end
+            date's period, so a range starting in an earlier one would
+            add them to that earlier period's Transactions.
 
     Returns:
         tuple: The start date, the end of the end date, the start of its Reporting
@@ -50,18 +76,8 @@ def get_dates(session, start_date: datetime = None, end_date: datetime = None) -
                 f"the end date {end_date:%Y-%m-%d} is before the "
                 f"start date {start_date:%Y-%m-%d}."
             )
-        try:
-            start_period = ReportingPeriod.get_period(session, start_date)
-        except MissingReportingPeriodError:
-            # Only the end date has to be within a Reporting Period:
-            # a start before the first period is a movement range
-            # with nothing before it, and stays allowed.
-            start_period = None
-        if start_period is not None and start_period.id != period.id:
-            raise InvalidReportDateError(
-                "the start and end dates are in different Reporting "
-                "Periods. Report on one Reporting Period at a time."
-            )
+        if single_period:
+            _check_single_period(session, start_date, period)
     start_date = period_start if not start_date else start_date
 
     return (

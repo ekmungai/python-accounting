@@ -14,6 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import update
 from python_accounting.exceptions import (
     InvalidAssignmentAmountError,
     InvalidAssignmentDateError,
@@ -32,7 +33,11 @@ from python_accounting.models import (
     ReportingPeriod,
     Transaction,
 )
-from python_accounting.reports import ComparativeStatement, IncomeStatement
+from python_accounting.reports import (
+    CashflowStatement,
+    ComparativeStatement,
+    IncomeStatement,
+)
 from python_accounting.transactions import ClientInvoice, ClientReceipt, JournalEntry
 
 YEAR = datetime.now().year
@@ -67,9 +72,10 @@ def test_report_start_later_the_same_day_allowed(session, entity):
     assert report.end_date.date() == datetime(YEAR, 6, 15).date()
 
 
-def test_report_range_across_periods_refused(session, entity):
-    """A range spanning two Reporting Periods raises: opening
-    balances come from the end period, movements from the start."""
+def _sales_in_two_periods(session, entity, currency, post_document):
+    """A 100 sale last December and a 40 sale this January, with
+    last year's Reporting Period still adjusting. Returns the
+    receivable Account."""
     session.add(
         ReportingPeriod(
             calendar_year=YEAR - 1,
@@ -79,8 +85,52 @@ def test_report_range_across_periods_refused(session, entity):
         )
     )
     session.commit()
+    receivable = _account(
+        session, entity, currency, "Receivable", Account.AccountType.RECEIVABLE
+    )
+    sales = _account(
+        session, entity, currency, "Sales", Account.AccountType.OPERATING_REVENUE
+    )
+    # Only Journal Entries can be recorded in an adjusting period.
+    # A Journal Entry credits its main Account, here Sales.
+    post_document(JournalEntry, sales, receivable, datetime(YEAR - 1, 12, 10), "100")
+    post_document(ClientInvoice, receivable, sales, datetime(YEAR, 1, 10), "40")
+    return receivable
+
+
+def test_report_range_across_periods_refused(
+    session, entity, currency, post_document
+):
+    """Figures with opening balances cover one Reporting Period:
+    the opening balances come from the end date's period, and would
+    be added to the earlier period's Transactions."""
+    receivable = _sales_in_two_periods(session, entity, currency, post_document)
+    start, end = datetime(YEAR - 1, 12, 1), datetime(YEAR, 1, 31)
     with pytest.raises(InvalidReportDateError):
-        IncomeStatement(session, datetime(YEAR - 1, 6, 1), datetime(YEAR, 6, 15))
+        CashflowStatement(session, start, end)
+    with pytest.raises(InvalidReportDateError):
+        receivable.statement(session, start, end)
+    with pytest.raises(InvalidReportDateError):
+        Account.section_balances(
+            session, [Account.AccountType.RECEIVABLE], start, end
+        )
+
+
+def test_movements_across_periods_allowed(session, entity, currency, post_document):
+    """Movements have no opening balance, so an income statement and
+    a balance movement add up over a range spanning two Reporting
+    Periods, as they did before."""
+    receivable = _sales_in_two_periods(session, entity, currency, post_document)
+    start, end = datetime(YEAR - 1, 12, 1), datetime(YEAR, 1, 31)
+    report = IncomeStatement(session, start, end)
+    assert report.result_amounts["TOTAL_REVENUE"] == 140
+    assert receivable.balance_movement(session, start, end) == 140
+    movement = Account.section_balances(
+        session, [Account.AccountType.RECEIVABLE], start, end, False
+    )
+    assert movement["closing"] == 140
+    comparative = ComparativeStatement(session, IncomeStatement, start, end)
+    assert comparative.reports[0].result_amounts["TOTAL_REVENUE"] == 140
 
 
 def test_comparative_range_across_periods_refused(session, entity):
@@ -98,7 +148,7 @@ def test_comparative_range_across_periods_refused(session, entity):
     with pytest.raises(InvalidReportDateError):
         ComparativeStatement(
             session,
-            IncomeStatement,
+            CashflowStatement,
             datetime(YEAR - 1, 6, 1),
             datetime(YEAR, 6, 15),
         )
@@ -276,6 +326,15 @@ def test_assignment_zero_amount_refused(session, entity, currency, post_document
     session.rollback()
 
 
+def test_assignment_without_date_refused(session, entity, currency, post_document):
+    """An Assignment with no date is refused with a library error."""
+    invoice, receipt = _invoice_and_receipt(session, entity, currency, post_document)
+    with pytest.raises(InvalidAssignmentDateError):
+        session.add(_assignment(entity, receipt, invoice, None, 50))
+        session.flush()
+    session.rollback()
+
+
 def test_assignment_in_closed_period_refused(
     session, entity, currency, post_document
 ):
@@ -344,6 +403,76 @@ def test_entity_foreign_keys_must_be_its_own(session, entity, currency):
     session.rollback()
 
     entity.reporting_period_id = entity2.reporting_period_id
+    with pytest.raises(InvalidEntityError):
+        session.flush()
+    session.rollback()
+
+
+def _entity_with_deleted_references(session, entity, currency):
+    """Makes the Currency the Entity's reporting Currency and gives
+    it an exchange differences Account, then deletes both."""
+    entity.currency_id = currency.id
+    entity.multi_currency = True
+    session.commit()
+    exchange = _account(
+        session,
+        entity,
+        currency,
+        "Exchange Differences",
+        Account.AccountType.NON_OPERATING_REVENUE,
+    )
+    session.commit()
+    entity.exchange_differences_account_id = exchange.id
+    session.commit()
+    session.delete(exchange)
+    session.delete(currency)
+    session.commit()
+    return exchange
+
+
+def test_entity_saved_after_its_references_are_deleted(session, entity, currency):
+    """Deleting the reporting Currency or the exchange differences
+    Account does not stop the Entity from being saved: only a
+    reference being set is checked."""
+    _entity_with_deleted_references(session, entity, currency)
+    entity = session.get(Entity, entity.id)
+    entity.name = "Renamed"
+    session.commit()
+    assert session.get(Entity, entity.id).name == "Renamed"
+
+
+def test_new_period_starts_after_entity_references_are_deleted(
+    session, entity, currency
+):
+    """The session saves the Entity when it starts a new Reporting
+    Period, which a deleted reference must not block."""
+    _entity_with_deleted_references(session, entity, currency)
+    euros = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(euros)
+    session.commit()
+    # Move the current period back a year, as if the year had turned.
+    session.execute(
+        update(ReportingPeriod)
+        .where(ReportingPeriod.id == entity.reporting_period_id)
+        .values(calendar_year=YEAR - 1)
+    )
+    session.commit()
+    session.expire_all()
+
+    _account(session, entity, euros, "Bank", Account.AccountType.BANK)
+    session.commit()
+    assert session.get(Entity, entity.id).reporting_period.calendar_year == YEAR
+
+
+def test_entity_deleted_reference_cannot_be_set(session, entity):
+    """A deleted Currency cannot be made the reporting Currency."""
+    euros = Currency(name="Euros", code="EUR", entity_id=entity.id)
+    session.add(euros)
+    session.commit()
+    session.delete(euros)
+    session.commit()
+    entity = session.get(Entity, entity.id)
+    entity.currency_id = euros.id
     with pytest.raises(InvalidEntityError):
         session.flush()
     session.rollback()

@@ -349,6 +349,8 @@ class Assignment(IsolatingMixin, Base):
             ReportingPeriod,
         )
 
+        if self.assignment_date is None:
+            raise InvalidAssignmentDateError("it is missing.")
         if self.assignment_date.date() < assigned.transaction_date.date():
             raise InvalidAssignmentDateError(
                 "it is before the assigned Transaction's date."
@@ -443,7 +445,6 @@ class Assignment(IsolatingMixin, Base):
         self.assigned_no = assigned.transaction_no
         if not transaction.is_posted or not assigned.is_posted:
             raise UnpostedAssignmentError
-
 
         pending = {
             row.id: row
