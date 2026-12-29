@@ -317,7 +317,7 @@ def test_what_cannot_be_reversed(session, accounts, post, tax_document):
 
     sale = post(CashSale, accounts["bank"], [("100", {"account_id": accounts["sales"].id})])
     with pytest.raises(ReversalError, match="dated before"):
-        sale.reverse(session, sale.transaction_date - timedelta(seconds=1))
+        sale.reverse(session, sale.transaction_date - timedelta(days=1))
 
     sale.reverse(session, datetime.now())
     session.commit()
@@ -327,6 +327,39 @@ def test_what_cannot_be_reversed(session, accounts, post, tax_document):
     free = post(CashSale, accounts["bank"], [("0", {"account_id": accounts["sales"].id})])
     with pytest.raises(ReversalError, match="nothing was posted"):
         free.reverse(session, datetime.now())
+
+
+def test_reversal_dated_earlier_the_same_day(session, entity, accounts):
+    """Midnight reverses an invoice dated later that day; the day before does not."""
+    afternoon = datetime.now().replace(hour=15, minute=0, second=0, microsecond=0)
+    item = LineItem(
+        narration="Line",
+        amount=Decimal("100"),
+        account_id=accounts["sales"].id,
+        entity_id=entity.id,
+    )
+    invoice = ClientInvoice(
+        narration="Invoice",
+        transaction_date=afternoon,
+        account_id=accounts["client"].id,
+        entity_id=entity.id,
+    )
+    session.add_all([item, invoice])
+    session.flush()
+    invoice.line_items.update([item])
+    session.flush()
+    invoice.post(session)
+    session.commit()
+
+    midnight = afternoon.replace(hour=0)
+    with pytest.raises(ReversalError, match="dated before"):
+        invoice.reverse(session, midnight - timedelta(days=1))
+    session.rollback()
+
+    reversal = invoice.reverse(session, midnight)
+    session.commit()
+    assert reversal.transaction_date == midnight
+    assert not _balances(session, accounts)
 
 
 def test_two_reversals_of_a_transaction_cannot_be_stored(
