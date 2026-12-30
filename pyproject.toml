@@ -20,7 +20,7 @@ packages = [{include = "python_accounting"}]
 
 [tool.poetry.group.test.dependencies]
 pytest = "^9.2.0"
-hypothesis = "^6.0"
+hypothesis = "^6.179"
 pytest-cov = "^7.0.0"
 aiosqlite = "^0.22.1"
 greenlet = "^3.0"
