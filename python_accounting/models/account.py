@@ -106,10 +106,14 @@ class Account(IsolatingMixin, Recyclable):
     """(`Category`, optional): The Category to which the Account belongs."""
 
     def _get_account_code(self, session) -> int:
+        # Deleted and destroyed Accounts count too: their codes were
+        # used, and reissuing one would make two Accounts share a
+        # code in the Entity's history.
         current_count = (
             session.query(Account)
             .filter(Account.entity_id == self.entity_id)
             .filter(Account.account_type == self.account_type)
+            .execution_options(include_deleted=True, ignore_isolation=True)
             .count()
         )
 
@@ -145,7 +149,11 @@ class Account(IsolatingMixin, Recyclable):
             Ledger,
         )
 
-        start_date, end_date, _, _ = get_dates(session, start_date, end_date)
+        # A movement has no opening balance, so its range may span
+        # Reporting Periods.
+        start_date, end_date, _, _ = get_dates(
+            session, start_date, end_date, single_period=False
+        )
 
         return self._ledger_movement(
             session,
@@ -342,8 +350,10 @@ class Account(IsolatingMixin, Recyclable):
                 - currencies (set): The codes of the currencies of the Accounts summed.
         """
         balances = {"opening": 0, "movement": 0, "closing": 0, "categories": {}}
+        # Without opening balances the section is a movement, whose
+        # range may span Reporting Periods.
         start_date, end_date, period_start, period_id = get_dates(
-            session, start_date, end_date
+            session, start_date, end_date, single_period=full_balance
         )
         currencies = balances["currencies"] = set()
 

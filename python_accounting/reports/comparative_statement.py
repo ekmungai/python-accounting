@@ -75,7 +75,10 @@ class ComparativeStatement:
         **options,
     ) -> None:
         self.session = session
-        _, end_date, _, _ = get_dates(session, start_date, end_date)
+        # Each report checks its own range against the Reporting Periods.
+        _, end_date, _, _ = get_dates(
+            session, start_date, end_date, single_period=False
+        )
         self.reports = []
         for dates in self._periods(session, report, start_date, end_date, comparatives):
             self.reports.append(report(session, **dates, **options))

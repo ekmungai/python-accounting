@@ -17,7 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, ForeignKey, Enum
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.models import Recyclable, Account
-from python_accounting.exceptions import InvalidAccountTypeError
+from python_accounting.exceptions import InvalidAccountTypeError, MixedCurrencyError
 from python_accounting.utils.dates import get_dates
 
 
@@ -80,12 +80,16 @@ class Category(IsolatingMixin, Recyclable):
         _, end_date, _, _ = get_dates(session, None, end_date)
 
         balances = {"total": 0, "accounts": []}
+        currencies = set()
 
         for account in self.accounts:
             account.balance = account.closing_balance(session, end_date, local=True)
 
             if account.balance != 0:
+                currencies.add(account.balance_currency_code(local=True))
                 balances["total"] += account.balance
                 balances["accounts"].append(account)
 
+        if len(currencies) > 1:
+            raise MixedCurrencyError(currencies)
         return balances

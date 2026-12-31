@@ -763,7 +763,8 @@ def test_assignment_date_update(session, entity, currency, post_document):
     session.commit()
 
     first = session.get(Assignment, first.id)
-    first.assignment_date = datetime.now() - relativedelta(days=1)
+    # Re-dated within the day: an Assignment cannot predate its invoice.
+    first.assignment_date = datetime.now()
     session.commit()
 
     assert invoice.cleared(session) == 100

@@ -966,3 +966,31 @@ class InvalidUserError(AccountingExeption):
     def __init__(self, reason) -> None:
         self.message = f"Invalid User: {reason}"
         super().__init__()
+
+
+class InvalidReportDateError(AccountingExeption):
+    """A report date range that cannot be reported on."""
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid report dates: {reason}"
+        super().__init__()
+
+
+class InvalidAssignmentDateError(AccountingExeption):
+    """An Assignment date on which the Assignment cannot be made."""
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid Assignment date: {reason}"
+        super().__init__()
+
+
+class InvalidAssignmentAmountError(AccountingExeption):
+    """An Assignment amount that clears nothing."""
+    def __init__(self) -> None:
+        self.message = "Assignment amount must be greater than zero."
+        super().__init__()
+
+
+class InvalidEntityError(AccountingExeption):
+    """An Entity field that cannot be used."""
+    def __init__(self, reason) -> None:
+        self.message = f"Invalid Entity: {reason}"
+        super().__init__()
