@@ -8,6 +8,11 @@
 
 ### Fixes
 
+- A reversal dated earlier on the same day as its Transaction is
+  no longer refused. The dates are compared by calendar day, as
+  Assignment and report dates are, so a reversal dated at
+  midnight reverses an invoice dated later that day. A reversal
+  dated the day before is still refused.
 - Small validation gaps are closed. An empty or non-string hashing
   salt is refused by `configure_hashing` and when `config.toml`
   loads, keyed or not; keyed hashes already refused a blank salt.

@@ -31,7 +31,10 @@ def _check_reversible(session, transaction, date) -> None:
     session.expire(transaction, ["ledgers"])
     if not transaction.is_posted:
         raise ReversalError("it is not posted. Change or delete it instead.")
-    if date < transaction.transaction_date:
+    # Calendar days, as Assignment and report dates are compared, so a
+    # reversal dated at midnight still reverses a Transaction dated
+    # later that same day.
+    if date.date() < transaction.transaction_date.date():
         raise ReversalError("the reversal is dated before it.")
     if session.scalars(
         select(Transaction.id)
