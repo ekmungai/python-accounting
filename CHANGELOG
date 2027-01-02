@@ -28,6 +28,9 @@
   Item's Account can be cleared by an Assignment, separately on
   each Account it is posted to, and is no longer outstanding once
   it is reversed (#112).
+- Account statements and schedules list Transactions with the same
+  date and time in the order they were recorded. PostgreSQL could
+  give them in any order, and with them the running balances.
 - The rules of a Transaction's type hold however it is built. A
   Line Item that names its Transaction by `transaction_id` is
   checked when it is posted, for its Account type and Tax, and put
