@@ -1,13 +1,47 @@
-## Unreleased
+## 3.4.0 - 2027-01-02
 
 ### Changed
 
 - `YearEnd` works out the closing balances of all Accounts in two
   queries, where it ran about 14 for each Account, both when it is
   built and again in `close`. The balances are the same.
+- While an Entity has a reporting currency and `multi_currency` is
+  not set, new Transactions and opening Balances in another
+  currency are refused with `ForeignCurrencyError`, and so is
+  moving an Account to another currency. Only creating an Account
+  was checked, so an Account made before the reporting currency
+  was set still took foreign entries. Set `multi_currency` on such
+  an Entity before upgrading. Reversals, closing a year and
+  changes to a saved Balance are not affected (#112).
+- A compound Journal Entry can be cleared, up to the amount it
+  posted to the Account. It still cannot be assigned to clear
+  another Transaction.
 
 ### Fixes
 
+- Schedules, the ageing schedule and bulk assignment count a
+  Journal Entry by what it posted to the Account. A receivable or
+  payable on a Line Item was left out, so ageing understated what
+  is owed, and one that reduced it through a Line Item, such as a
+  write-off, was listed as more owed. A compound entry was listed
+  with the total of the document. An entry listed on a Line
+  Item's Account can be cleared by an Assignment, separately on
+  each Account it is posted to, and is no longer outstanding once
+  it is reversed (#112).
+- Account statements and schedules list Transactions with the same
+  date and time in the order they were recorded. PostgreSQL could
+  give them in any order, and with them the running balances.
+- The rules of a Transaction's type hold however it is built. A
+  Line Item that names its Transaction by `transaction_id` is
+  checked when it is posted, for its Account type and Tax, and put
+  on the side opposite the main Account, as one added to
+  `line_items` is; it could post to any Account, and the
+  Transaction's `amount` could differ from its Ledgers. One added
+  by id after `line_items` was loaded is posted too. Giving a
+  Transaction type another `credited`, `compound` or
+  `transaction_type`, as a keyword or later, is refused with
+  `InvalidTransactionFieldError`; a Client Invoice with
+  `credited=True` posted the wrong way round (#112).
 - A reversal dated earlier on the same day as its Transaction is
   no longer refused. The dates are compared by calendar day, as
   Assignment and report dates are, so a reversal dated at

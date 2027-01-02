@@ -25,8 +25,9 @@ class DebitNote(  # pylint: disable=too-many-ancestors
     }
 
     main_account_types = [Account.AccountType.PAYABLE]
+    main_account_credited = False
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = False
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.DEBIT_NOTE
         super().__init__(**kw)

@@ -25,8 +25,9 @@ class SupplierBill(  # pylint: disable=too-many-ancestors
     }
 
     main_account_types = [Account.AccountType.PAYABLE]
+    main_account_credited = True
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = True
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.SUPPLIER_BILL
         super().__init__(**kw)

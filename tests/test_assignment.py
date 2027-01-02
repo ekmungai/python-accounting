@@ -18,7 +18,6 @@ from python_accounting.exceptions import (
     SelfClearanceError,
     InvalidAssignmentAccountError,
     InvalidClearanceEntryTypeError,
-    CompoundTransactionAssignmentError,
     InsufficientBalanceError,
     OverclearanceError,
     MixedAssignmentError,
@@ -358,12 +357,6 @@ def test_assignment_validation(session, entity, currency):
         == """Transaction Credit entry increases the outstaning balance
          on the account instead of reducing it."""
     )
-
-    session.expunge(assignment)
-    transaction5.compound = True
-    with pytest.raises(CompoundTransactionAssignmentError) as e:
-        session.add(assignment)
-    assert str(e.value) == "A compound Transaction cannot be cleared or assigned."
 
     session.expunge(assignment)
     session.expunge(transaction5)

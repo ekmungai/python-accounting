@@ -24,10 +24,11 @@ class ContraEntry(TradingMixin, Transaction):  # pylint: disable=too-many-ancest
 
     line_item_types = [Account.AccountType.BANK]
     main_account_types = [Account.AccountType.BANK]
+    main_account_credited = False
     account_type_map = {"ContraEntry": Account.AccountType.BANK}
     no_tax = True
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = False
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.CONTRA_ENTRY
         super().__init__(**kw)

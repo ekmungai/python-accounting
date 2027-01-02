@@ -36,6 +36,7 @@ from python_accounting.exceptions import (
     PostedTransactionError,
     InvalidTransactionTypeError,
     InvalidExchangeRateError,
+    InvalidTransactionFieldError,
     TransactionCurrencyError,
     UnavailableAccountError,
 )
@@ -112,6 +113,9 @@ class Transaction(IsolatingMixin, Recyclable):
     )
     """(`int`, optional): The id of the posted Transaction that this Journal Entry reverses.
     Set by `reverse`, and unique, so a Transaction is reversed at most once."""
+    main_account_credited = None
+    """(`bool`, optional): The side of the main Account that Transactions of the class post
+    to, or None where each one sets its own, as a Journal Entry does."""
     _posting = False  # set while the session's User is recorded as the one posting
     created_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=True)
     """(`int`, optional): The id of the User of the session that recorded the Transaction."""
@@ -489,10 +493,17 @@ class Transaction(IsolatingMixin, Recyclable):
             Ledger,
         )
 
-        if not self.current_line_items():
+        if self.id is None and not self.line_items:
             raise MissingLineItemError
 
         session.flush()
+        # A Line Item can name its Transaction, Account or Tax by id. What was loaded
+        # before is read again, so that what is checked is what is posted.
+        session.expire(self, ["line_items"])
+        for line_item in self.line_items:
+            session.expire(line_item, ["account", "tax"])
+        if not self.current_line_items():
+            raise MissingLineItemError
         self._check_not_posted(session)
         # The flush validates only what has changed. The Reporting Period may have closed,
         # or a Line Item changed, since the Transaction was last saved.
@@ -595,10 +606,18 @@ class Transaction(IsolatingMixin, Recyclable):
                 Line Items Accounts.
             UnavailableAccountError: If the Account or Tax of a Line Item belongs to another
                 Entity or is deleted.
+            InvalidTransactionFieldError: If the type, the side of the main Account or
+                compound is not that of the Transaction's class.
+            ForeignCurrencyError: If the Transaction is in a foreign Currency and the
+                Entity is not multi-currency.
 
         Returns:
             None
         """
+
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
 
         if self.is_posted:
             raise PostedTransactionError("A Posted Transaction cannot be modified.")
@@ -617,6 +636,7 @@ class Transaction(IsolatingMixin, Recyclable):
         self._record_user(
             session, "posted_by", session.user_id if self._posting else None
         )
+        self._check_fixed_fields()
         account = self._get_main_account(session)
 
         reporting_period = ReportingPeriod.get_period(
@@ -626,6 +646,11 @@ class Transaction(IsolatingMixin, Recyclable):
         if not self._in_reporting_currency(session):
             self.currency_id = account.currency_id
         self._check_exchange_rate(session)
+        if self.reverses_id is None:
+            # What was posted can always be undone.
+            session.get(Entity, self.entity_id).check_currency(
+                session, self.currency_id, "a Transaction"
+            )
 
         if reporting_period.status == ReportingPeriod.Status.CLOSED:
             raise ClosedReportingPeriodError(reporting_period)
@@ -693,6 +718,21 @@ class Transaction(IsolatingMixin, Recyclable):
         elif self.exchange_rate is not None and Decimal(self.exchange_rate) <= 0:
             raise InvalidExchangeRateError("the rate must be greater than 0.")
 
+    def _check_fixed_fields(self) -> None:
+        """The type and side are those of the class, whatever its keywords or a later change."""
+        identity = inspect(type(self)).polymorphic_identity
+        fixed = {"compound": False} if self.main_account_credited is not None else {}
+        if self.main_account_credited is not None:
+            fixed["credited"] = self.main_account_credited
+        if isinstance(identity, Transaction.TransactionType):
+            fixed["transaction_type"] = identity
+        for field, value in fixed.items():
+            # None is not set yet, and takes the default.
+            if getattr(self, field) not in (None, value):
+                raise InvalidTransactionFieldError(
+                    self.__class__.__name__, field, value
+                )
+
     def _check_line_items(self, session) -> None:
         """Every Line Item is on an Account, and with a Tax, of the Transaction's Entity."""
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
@@ -715,6 +755,14 @@ class Transaction(IsolatingMixin, Recyclable):
         lines = self.current_line_items()
         check(Account, [line_item.account_id for line_item in lines])
         check(Tax, [line_item.tax_id for line_item in lines])
+
+        # As when it is added to line_items, for one that named its Transaction by id or
+        # was changed since.
+        for line_item in lines:
+            if hasattr(self, "_validate_subclass_line_items"):
+                self._validate_subclass_line_items(line_item)
+            if not self.compound and line_item.credited == self.credited:
+                line_item.credited = not self.credited
 
     def _check_currencies(self, session) -> None:
         """Every Line Item and tax Account is in the Transaction's Currency or the Entity's.

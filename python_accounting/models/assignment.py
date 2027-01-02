@@ -13,10 +13,10 @@ import importlib
 from decimal import Decimal
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import ForeignKey, func, String, inspect
+from sqlalchemy import ForeignKey, func, String, inspect, select
 from python_accounting.mixins import IsolatingMixin
 from python_accounting.models.base import amount_type, check_amount
-from python_accounting.models import Balance, Transaction, Base
+from python_accounting.models import Account, Balance, Transaction, Base
 from python_accounting.config import config
 from python_accounting.exceptions import (
     UnassignableTransactionError,
@@ -125,20 +125,33 @@ class Assignment(IsolatingMixin, Base):
         return Decimal(1 if document.exchange_rate is None else document.exchange_rate)
 
     @staticmethod
-    def _rates_differ(transaction, assigned) -> bool:
-        return Assignment._rate(assigned) != Assignment._rate(transaction)
+    def _rates_differ(transaction, assigned, account) -> bool:
+        return Assignment._item_rate(assigned, account) != Assignment._rate(transaction)
 
-    def _local_portion(self, document, others, local_total) -> Decimal:
+    def _on_account(self, account_id):
+        """The Assignments that clear something on an Account: that of their payment."""
+        return Assignment.transaction_id.in_(
+            select(Transaction.id).where(Transaction.account_id == account_id)
+        )
+
+    @staticmethod
+    def _item_rate(document, account) -> Decimal:
+        # What a foreign Journal Entry posts to an Account in the reporting Currency is an
+        # open item in the reporting Currency.
+        return Decimal(1) if account.sums_local() else Assignment._rate(document)
+
+    def _local_portion(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, document, others, local_total, total, rate
+    ) -> Decimal:
         # The reporting currency value of the amount assigned, on one side of the pair.
         # It is the amount at the document's rate, except for the Assignment that uses
         # up the document: it takes what is left of the document's stored local amount,
         # so the rounding of the document's Ledger rows is cleared with it.
-        rate = Assignment._rate(document)
         reporting = document.entity.currency
         places = reporting.decimal_places if reporting else None
         amount = _as_decimal(self.amount)
         used = [_as_decimal(other.amount) for other in others]
-        if sum(used) + amount != _as_decimal(document.amount):
+        if sum(used) + amount != _as_decimal(total):
             return money_quantize(amount * rate, places)
         return _as_decimal(local_total) - sum(
             (money_quantize(other * rate, places) for other in used), Decimal(0)
@@ -147,8 +160,10 @@ class Assignment(IsolatingMixin, Base):
     def _difference(self, session, transaction, assigned) -> Decimal:
         # What the pair leaves on the Account in the reporting currency, debit positive:
         # the cleared amount's value at its own rate less its value at the payment's rate.
-        if not Assignment._rates_differ(transaction, assigned):
+        account = transaction.account
+        if not Assignment._rates_differ(transaction, assigned, account):
             return Decimal(0)
+        posted = assigned.posted_to(session, account)
         others = session.query(Assignment).filter(
             Assignment.entity_id == self.entity_id
         )
@@ -157,22 +172,24 @@ class Assignment(IsolatingMixin, Base):
         if isinstance(assigned, Balance):
             assigned_local = assigned.local_amount
         else:
-            assigned_local = abs(
-                assigned.contribution(session, assigned.account, local=True)
-            )
+            assigned_local = abs(assigned.contribution(session, account, local=True))
         cleared = self._local_portion(
             assigned,
-            others.filter(Assignment.assigned_id == assigned.id).filter(
-                Assignment.assigned_type == assigned.__class__.__name__
-            ),
+            others.filter(Assignment.assigned_id == assigned.id)
+            .filter(Assignment.assigned_type == assigned.__class__.__name__)
+            .filter(self._on_account(account.id)),
             assigned_local,
+            abs(posted),
+            Assignment._item_rate(assigned, account),
         )
         paid = self._local_portion(
             transaction,
             others.filter(Assignment.transaction_id == transaction.id),
-            abs(transaction.contribution(session, transaction.account, local=True)),
+            abs(transaction.contribution(session, account, local=True)),
+            transaction.amount,
+            Assignment._rate(transaction),
         )
-        sign = -1 if assigned.credited else 1
+        sign = -1 if posted < 0 else 1
         return money_quantize(sign * (cleared - paid))
 
     def exchange_difference(self, session) -> Decimal:
@@ -222,10 +239,6 @@ class Assignment(IsolatingMixin, Base):
         Returns:
             Account: The Account.
         """
-        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
-            Account,
-        )
-
         if entity.exchange_differences_account_id is None:
             raise MissingExchangeDifferencesAccountError(entity.name)
         account = session.get(Account, entity.exchange_differences_account_id)
@@ -308,12 +321,13 @@ class Assignment(IsolatingMixin, Base):
 
     def _validate_exchange_difference(self, session, transaction, assigned) -> None:
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
-            Account,
             Entity,
         )
 
-        currency_id = session.get(Account, transaction.account_id).currency_id
-        if not transaction.currency_id == assigned.currency_id == currency_id:
+        account = session.get(Account, transaction.account_id)
+        if transaction.currency_id != account.currency_id or (
+            assigned.currency_id != account.currency_id and not account.sums_local()
+        ):
             raise InvalidAssignmentCurrencyError
 
         if self.exchange_difference_id is not None:
@@ -325,7 +339,7 @@ class Assignment(IsolatingMixin, Base):
                 raise PostedExchangeDifferenceError
             return
 
-        if Assignment._rates_differ(transaction, assigned):
+        if Assignment._rates_differ(transaction, assigned, account):
             Assignment.exchange_differences_account(
                 session, session.get(Entity, self.entity_id)
             )
@@ -394,9 +408,9 @@ class Assignment(IsolatingMixin, Base):
             UnpostedAssignmentError: If either the assignable or clearable Transaction is not posted.
             InsufficientBalanceError: If the remaining balance in the assignable Transaction is less than the Assignment amount.
             OverclearanceError: If the Assignment amount is greater than the clearable Transaction|Balance uncleared amount.
-            CompoundTransactionAssignmentError: If either the assignable or clearable Journal Entry is a compound Transaction.
+            CompoundTransactionAssignmentError: If the assignable Journal Entry is a compound Transaction.
             SelfClearanceError: If the assignable and clearable Transaction of the Assignment is the same.
-            InvalidAssignmentAccountError: If the assignable Transaction and clearable Transaction|Balance main Accounts are not the same.
+            InvalidAssignmentAccountError: If the clearable Transaction|Balance is not posted to the main Account of the assignable Transaction.
             MixedAssignmentError: If either an already Transaction is being cleared or an already cleared Transaction is being assigned.
             InvalidAssignmentCurrencyError: If either Transaction is in a currency other than its Account's.
             PostedExchangeDifferenceError: If the Assignment is changed after its exchange difference was posted.
@@ -460,6 +474,14 @@ class Assignment(IsolatingMixin, Base):
             if isinstance(row, Assignment) and row.id is not None
         ]
 
+        # What the assigned document posted to the payment's Account is what can be cleared.
+        # It is None if that is nothing, which is refused below.
+        posted = assigned.posted_to(
+            session, session.get(Account, transaction.account_id)
+        )
+        # A Journal Entry can be open on several Accounts, and each is cleared on its own.
+        on_account = self._on_account(transaction.account_id)
+
         # No assigned_type filter is needed: Balances and Transactions take their ids
         # from the shared recyclable table, so an assigned_id names only one record.
         transaction_assignments = session.query(  # pylint: disable=not-callable
@@ -467,7 +489,7 @@ class Assignment(IsolatingMixin, Base):
         ).filter(Assignment.transaction_id == transaction.id)
         cleared_assignments = session.query(  # pylint: disable=not-callable
             func.sum(Assignment.amount)
-        ).filter(Assignment.assigned_id == assigned.id)
+        ).filter(Assignment.assigned_id == assigned.id, on_account)
         if excluded:
             transaction_assignments = transaction_assignments.filter(
                 Assignment.id.notin_(excluded)
@@ -489,6 +511,11 @@ class Assignment(IsolatingMixin, Base):
                 _as_decimal(row.amount)
                 for row in pending.values()
                 if row.assigned_id == assigned.id
+                and (
+                    row.transaction_id == transaction.id
+                    or session.get(Transaction, row.transaction_id).account_id
+                    == transaction.account_id
+                )
             ),
             Decimal(0),
         )
@@ -505,10 +532,12 @@ class Assignment(IsolatingMixin, Base):
 
         if _as_decimal(
             cleared_assignments.scalar() or 0
-        ) + pending_cleared > _as_decimal(assigned.amount):
+        ) + pending_cleared > _as_decimal(
+            assigned.amount if posted is None else abs(posted)
+        ):
             raise OverclearanceError(assigned.__class__.__name__)
 
-        if transaction.compound or assigned.compound:
+        if transaction.compound:
             raise CompoundTransactionAssignmentError
 
         if self.transaction_id == self.assigned_id and isinstance(
@@ -516,10 +545,10 @@ class Assignment(IsolatingMixin, Base):
         ):
             raise SelfClearanceError
 
-        if transaction.account_id != assigned.account_id:
+        if posted is None:
             raise InvalidAssignmentAccountError
 
-        if transaction.credited == assigned.credited:
+        if transaction.credited == (posted < 0):
             raise InvalidClearanceEntryTypeError(
                 Balance.BalanceType.CREDIT
                 if transaction.credited
@@ -530,11 +559,19 @@ class Assignment(IsolatingMixin, Base):
             func.count(Assignment.id)  # pylint: disable=not-callable
         ).filter(Assignment.entity_id == self.entity_id)
 
-        if query.filter(Assignment.assigned_id == self.transaction_id).scalar() > 0:
+        if (
+            query.filter(
+                Assignment.assigned_id == self.transaction_id, on_account
+            ).scalar()
+            > 0
+        ):
             raise MixedAssignmentError("Cleared", "Assigned")
 
         if (
-            query.filter(Assignment.transaction_id == self.assigned_id).scalar() > 0
+            query.filter(
+                Assignment.transaction_id == self.assigned_id, on_account
+            ).scalar()
+            > 0
             and assigned.transaction_type in Assignment.assignables
         ):
             raise MixedAssignmentError(

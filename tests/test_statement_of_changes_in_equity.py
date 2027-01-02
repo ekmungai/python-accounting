@@ -306,6 +306,7 @@ def test_statement_of_changes_in_equity_exchange_difference(
     assert not any(schedule.balances.values())
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_statement_of_changes_in_equity_mid_period_start(
     session, entity, currency, post_document
 ):

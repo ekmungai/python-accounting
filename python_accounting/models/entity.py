@@ -13,7 +13,11 @@ from typing import List
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, Boolean, ForeignKey
 from python_accounting.models import Recyclable, ReportingPeriod
-from python_accounting.exceptions import InvalidEntityError
+from python_accounting.exceptions import (
+    ForeignCurrencyAccountError,
+    ForeignCurrencyError,
+    InvalidEntityError,
+)
 
 
 # pylint: disable=too-few-public-methods
@@ -28,9 +32,9 @@ class Entity(Recyclable):
     """(str): The Name of the Entity."""
     multi_currency: Mapped[bool] = mapped_column(Boolean, default=False)
     """
-    (`bool`, optional): Determines if the Entity can
-    have Transactions in currencies other than its base Currency.
-    Defaults to False.
+    (`bool`, optional): Determines if the Entity can have Accounts, Transactions and
+    opening Balances in currencies other than its reporting Currency. Defaults to False.
+    Not applied while the Entity has no reporting Currency.
     """
     mid_year_balances: Mapped[bool] = mapped_column(Boolean, default=False)
     """
@@ -73,6 +77,39 @@ class Entity(Recyclable):
 
     def __repr__(self) -> str:
         return self.name
+
+    def check_currency(self, session, currency_id: int, record: str) -> None:
+        """
+        Refuses a record in a foreign Currency while the Entity is not multi-currency.
+
+        Args:
+            session (Session): The accounting session to which the Entity belongs.
+            currency_id (int): The id of the Currency of the record.
+            record (str): What the record is, for the error, e.g. "an Account".
+
+        Raises:
+            ForeignCurrencyError: If the Entity has a reporting Currency, is not
+                multi-currency and the record is in another Currency.
+
+        Returns:
+            None
+        """
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Currency,
+        )
+
+        if self.multi_currency or self.currency_id in (None, currency_id):
+            return
+        codes = [
+            getattr(session.get(Currency, id_), "code", id_)
+            for id_ in (self.currency_id, currency_id)
+        ]
+        error = (
+            ForeignCurrencyAccountError
+            if record == "an Account"
+            else ForeignCurrencyError
+        )
+        raise error(self.name, *codes, record)
 
     def validate(self, session) -> None:
         """

@@ -30,9 +30,10 @@ class SupplierPayment(
 
     line_item_types = [Account.AccountType.BANK]
     main_account_types = [Account.AccountType.PAYABLE]
+    main_account_credited = False
     account_type_map = {"SupplierPayment": Account.AccountType.PAYABLE}
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = False
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.SUPPLIER_PAYMENT
         super().__init__(**kw)

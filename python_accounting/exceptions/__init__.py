@@ -5,6 +5,8 @@
 # This module is part of PythonAccounting and is released under
 # the MIT License: https://www.opensource.org/licenses/mit-license.php
 
+# pylint: disable=too-many-lines
+
 """
 Provides exceptions arising from accounting operations.
 
@@ -201,6 +203,21 @@ class InvalidTransactionDateError(AccountingExeption):
 
     def __init__(self) -> None:
         self.message = "The Transaction date cannot be at the exact start of the Reporting Period. Use a Balance object instead."  # pylint: disable=line-too-long
+        super().__init__()
+
+
+class InvalidTransactionFieldError(AccountingExeption):
+    """
+    A field that the type of a Transaction fixes was given another value.
+
+    Args:
+         classname (str): The type of the Transaction.
+         field (str): The name of the field.
+         value: The only value it can have.
+    """
+
+    def __init__(self, classname, field, value) -> None:
+        self.message = f"The {field} of a {classname} Transaction must be {value}."
         super().__init__()
 
 
@@ -479,7 +496,7 @@ class SelfClearanceError(AccountingExeption):
 
 
 class InvalidAssignmentAccountError(AccountingExeption):
-    """The main account for the cleared and clearing Transaction must be the same."""
+    """The cleared Transaction must be posted to the clearing Transaction's main Account."""
 
     def __init__(self) -> None:
         self.message = "The main account for the cleared and clearing Transaction must be the same."
@@ -501,10 +518,10 @@ class InvalidClearanceEntryTypeError(AccountingExeption):
 
 
 class CompoundTransactionAssignmentError(AccountingExeption):
-    """A compound Transaction cannot be cleared or assigned."""
+    """A compound Transaction cannot be assigned. It can be cleared."""
 
     def __init__(self) -> None:
-        self.message = "A compound Transaction cannot be cleared or assigned."
+        self.message = "A compound Transaction cannot be assigned to clear another."
         super().__init__()
 
 
@@ -627,27 +644,41 @@ class MixedCurrencyError(AccountingExeption):
         super().__init__()
 
 
-class ForeignCurrencyAccountError(AccountingExeption):
+class ForeignCurrencyError(AccountingExeption):
     """
-    An Account in a currency other than the Entity's reporting currency
-    cannot be created while the Entity is not multi-currency (M10).
+    An Entity that has a reporting currency and is not multi-currency takes
+    no Account, Transaction or Balance in another currency.
 
     Args:
         entity_name (str): The name of the Entity.
         reporting_currency (str): The code of the Entity's reporting
             currency.
-        account_currency (str): The code of the currency the Account
-            was being created in.
+        currency (str): The code of the currency of the record.
+        record (str): What the record is, e.g. "a Transaction".
     """
 
-    def __init__(self, entity_name, reporting_currency, account_currency) -> None:
+    def __init__(
+        self, entity_name, reporting_currency, currency, record="a Transaction"
+    ) -> None:
         self.message = (
             f"{entity_name} reports in {reporting_currency} and is not "
-            f"multi-currency, so an Account in {account_currency} cannot "
-            "be created for it. Set multi_currency on the Entity to allow "
-            "Accounts in other currencies."
+            f"multi-currency, so {record} in {currency} cannot "
+            "be recorded for it. Set multi_currency on the Entity to allow "
+            "other currencies."
         )
         super().__init__()
+
+
+class ForeignCurrencyAccountError(ForeignCurrencyError):
+    """
+    An Account in a currency other than the Entity's reporting currency
+    cannot be created while the Entity is not multi-currency (M10).
+    """
+
+    def __init__(
+        self, entity_name, reporting_currency, currency, record="an Account"
+    ) -> None:
+        super().__init__(entity_name, reporting_currency, currency, record)
 
 
 class MissingExchangeRateError(AccountingExeption):
