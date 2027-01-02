@@ -28,9 +28,10 @@ class ClientReceipt(  # pylint: disable=too-many-ancestors
 
     line_item_types = [Account.AccountType.BANK]
     main_account_types = [Account.AccountType.RECEIVABLE]
+    main_account_credited = True
     account_type_map = {"ClientReceipt": Account.AccountType.RECEIVABLE}
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = True
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.CLIENT_RECEIPT
         super().__init__(**kw)

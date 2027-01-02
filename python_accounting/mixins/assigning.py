@@ -125,11 +125,11 @@ class AssigningMixin:
             # never exceeds the as-at amount, so the cap is the binding
             # term wherever a future reservation exists.
             uncleared_amount = min(
-                clearable.amount
-                - clearable.cleared(session, end_date=receipt_date),
-                clearable.amount - clearable.cleared(session),
+                clearable.uncleared_amount,
+                abs(clearable.posted_to(session, self.account))
+                - clearable.cleared(session, account=self.account),
             )
-            if uncleared_amount == 0:
+            if uncleared_amount <= 0:
                 continue
 
             assignment = Assignment(

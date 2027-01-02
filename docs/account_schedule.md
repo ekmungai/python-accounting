@@ -11,6 +11,10 @@ Account Schedules are similar to statements in that they present chronological r
 - uncleared_amount (Decimal): The amount of the Transactions in the Schedule that is still outstanding.
 
 Apart from their standard attributes, the Transactions returned also include a `cleared_amount` property which indicates how much of the Transaction has been offset by assignable Transactions, an `uncleared_amount` property which shows the balance yet to be offset and an `age` property which shows in days how long the Transaction has been outstanding.
+
+A Journal Entry is listed with the net amount it posted to the Account, whether the Account is its main Account or that of a Line Item, and whether or not it is compound. It is listed only if it increases what is owed: a debit to a Receivable Account or a credit to a Payable one. One that reduces what is owed is, like a receipt or payment that is not assigned, not deducted from the schedule. To clear an invoice or bill with a Journal Entry, make the client's or supplier's Account its main Account, and assign it. A Journal Entry that was reversed is not listed from the date of the reversal.
+
+A Journal Entry with Line Items on several Receivable or Payable Accounts is outstanding on each, and each is cleared by its own receipts or payments. The properties above are those of the last schedule made, so read them before making the next one.
  
 **Example**
 ```python

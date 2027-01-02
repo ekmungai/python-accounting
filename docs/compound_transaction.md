@@ -1,7 +1,7 @@
 ## Compound Transactions
 The examples on this page carry on from the `session`, `entity` and `currency` created in the Usage section of the README.
 
-By default, the library enforces the double entry principle by posting the amounts in a Transaction's Line Items to the opposite side of the ledger from that of its main Account. As such each Transaction type has a fixed setting about to which side of the main Account the amount should be posted. 
+By default, the library enforces the double entry principle by posting the amounts in a Transaction's Line Items to the opposite side of the ledger from that of its main Account. As such each Transaction type has a fixed setting about to which side of the main Account the amount should be posted. Giving any other type than a Journal Entry another side, or the `compound` flag, is refused with `InvalidTransactionFieldError`. 
 
 :warning: While its technically possible to create Transaction objects directly, doing so would bypass the validation rules built into the derived Transaction classes which could lead to incorrect bookkeeping and is therefore strongly discouraged.
 

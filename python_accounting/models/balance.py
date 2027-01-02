@@ -302,6 +302,7 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             InvalidBalanceTransactionError: If the Balance Transaction type is not one of the Balance Transaction types.
             InvalidBalanceDateError: If the Balance Transaction date is within its reporting period and the Entity does not allow mid year balances.
             FloatAmountError: If the Balance amount or exchange rate is a float.
+            ForeignCurrencyError: If the Account is in a foreign Currency and the Entity is not multi-currency.
             CarriedForwardBalanceError: If the Balance was carried forward and is changed.
             ClosedReportingPeriodError: If the Balance is added to, changed in or moved out of a closed Reporting Period.
 
@@ -309,6 +310,9 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
             None
         """
         # pylint:enable=line-too-long
+        from python_accounting.models import (  # pylint: disable=import-outside-toplevel
+            Entity,
+        )
         from python_accounting.reports import (  # pylint: disable=import-outside-toplevel
             IncomeStatement,
         )
@@ -329,6 +333,13 @@ class Balance(IsolatingMixin, ClearingMixin, Recyclable):
 
         account = session.get(Account, self.account_id)
         self.currency_id = account.currency_id
+        # An existing Balance can still be saved, and closing a year carries every Account.
+        if not self.carried_forward and (
+            self.id is None or self.changed_fields(session, "account_id")
+        ):
+            session.get(Entity, self.entity_id).check_currency(
+                session, self.currency_id, "a Balance"
+            )
         # A Balance carried forward keeps the reporting currency amount it was given: the
         # Account's own, which includes exchange differences no single rate gives.
         if not self.carried_forward:
