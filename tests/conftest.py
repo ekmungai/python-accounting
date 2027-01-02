@@ -6,6 +6,7 @@
 # the MIT License: https://www.opensource.org/licenses/mit-license.php
 
 import os
+import sys
 from datetime import datetime
 from decimal import Decimal
 
@@ -47,8 +48,23 @@ def freeze_today(monkeypatch):
             "python_accounting.utils.dates",
         ):
             monkeypatch.setattr(f"{module}.datetime", FixedDateTime)
+        return FixedDateTime
 
     return freeze
+
+
+@pytest.fixture
+def late_in_the_year(freeze_today, monkeypatch):
+    """Fixes today at 30 December, in the tests as well as in the library.
+
+    For tests that report on entries dated through the year, or that date
+    entries some days ago: early in a year the first lie in the future and
+    the second in a year with no Reporting Period.
+    """
+    fixed = freeze_today(datetime.now().year, 12, 30)
+    for name, module in list(sys.modules.items()):
+        if name.startswith("tests.test_") and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", fixed)
 
 
 def _assert_safe_to_drop(url) -> bool:

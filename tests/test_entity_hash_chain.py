@@ -23,6 +23,7 @@ import random
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from python_accounting.config import config
@@ -183,6 +184,7 @@ def test_get_hash_return_annotation_is_str():
     assert Ledger.get_hash.__annotations__["return"] is str
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_any_posting_sequence_verifies(
     monkeypatch, session, entity, currency
 ):

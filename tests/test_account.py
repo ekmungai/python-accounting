@@ -330,6 +330,7 @@ def test_account_opening_balance(session, entity, currency):
     assert account2.opening_balance(session, date.year) == 0
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_account_closing_balance(session, entity, currency):
     """Tests an account's closing balance method"""
     account1 = Account(
@@ -563,6 +564,7 @@ def test_account_section_balances(session, entity, currency):
     assert control_balances["categories"][category4.id]["accounts"] == [account4]
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_bank_account_statement(session, entity, currency):
     """Tests a bank account's statement"""
 
@@ -1241,6 +1243,7 @@ def test_supplier_account_statement(session, entity, currency):
     assert statement["closing_balance"] == 84
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_receivable_account_schedule(session, entity, currency):
     """Tests a receivable account's schedule"""
 
@@ -1471,6 +1474,7 @@ def test_receivable_account_schedule(session, entity, currency):
     assert statement["uncleared_amount"] == Decimal("104.4")
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_supplier_account_schedule(session, entity, currency):
     """Tests a supplier account's schedule"""
 

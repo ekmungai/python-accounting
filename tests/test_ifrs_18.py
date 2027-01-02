@@ -35,6 +35,8 @@ from tests.test_exchange_rates import (  # pylint: disable=unused-import
     fixture_eur,
 )
 
+pytestmark = pytest.mark.usefixtures("late_in_the_year")
+
 KINDS, CATEGORIES = Account.AccountType, Account.StatementCategory
 MARCH, JULY = datetime(YEAR, 3, 15), datetime(YEAR, 7, 15)
 

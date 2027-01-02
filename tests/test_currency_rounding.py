@@ -157,6 +157,7 @@ def test_compound_entries_balance_once_rounded(session, entity, currency, balanc
     assert not verify_transactions(session)
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_converted_amounts_are_rounded_to_the_reporting_currency(
     session, entity, currency, post_document
 ):

@@ -331,6 +331,7 @@ def test_partial_clearances_add_up_to_the_posted_amounts(session, books):
     assert books["client"].closing_balance(session, local=True) == 0
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 @pytest.mark.parametrize("case", ["period start", "no period", "closed period"])
 def test_assignment_date_must_take_a_journal_entry(session, entity, books, case):
     """The difference is dated on the Assignment date, so an Assignment with a

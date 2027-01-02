@@ -329,6 +329,7 @@ def test_what_cannot_be_reversed(session, accounts, post, tax_document):
         free.reverse(session, datetime.now())
 
 
+@pytest.mark.usefixtures("late_in_the_year")
 def test_reversal_dated_earlier_the_same_day(session, entity, accounts):
     """Midnight reverses an invoice dated later that day; the day before does not."""
     afternoon = datetime.now().replace(hour=15, minute=0, second=0, microsecond=0)
