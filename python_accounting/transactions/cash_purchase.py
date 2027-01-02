@@ -24,8 +24,9 @@ class CashPurchase(BuyingMixin, Transaction):  # pylint: disable=too-many-ancest
     }
 
     main_account_types = [Account.AccountType.BANK]
+    main_account_credited = True
 
     def __init__(self, **kw: Any) -> None:
-        self.credited = True
+        self.credited = self.main_account_credited
         self.transaction_type = Transaction.TransactionType.CASH_PURCHASE
         super().__init__(**kw)

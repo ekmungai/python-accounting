@@ -10,10 +10,16 @@ This is the most powerful Transaction in the entire system, capable of
     directly accessing the ledger.
 
 """
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
-from python_accounting.models import Transaction
+
+from sqlalchemy import select
+
+from python_accounting.models import Account, Ledger, Transaction
 from python_accounting.models.base import check_amount
 from python_accounting.mixins import AssigningMixin, ClearingMixin
+from python_accounting.utils.rounding import money_quantize
 from python_accounting.exceptions import (
     MissingMainAccountAmountError,
     UnbalancedTransactionError,
@@ -62,6 +68,71 @@ class JournalEntry(  # pylint: disable=too-many-ancestors
                 [line_item.account_id, self.line_amount(line_item)]
             )
         return compound_entries["Debit"], compound_entries["Credit"]
+
+    def _cancelled(self, session, end_date: datetime = None) -> bool:
+        """
+        Whether a reversal leaves nothing of the Journal Entry outstanding.
+
+        A reversal is cleared against what it reverses only on the main Account of a simple
+        entry. Elsewhere the two cancel without an Assignment. Where a reversal is itself
+        reversed, the last entry of an odd number stands in for the first.
+        """
+        query = select(Transaction.id).where(Transaction.reverses_id == self.id)
+        if end_date is not None:
+            query = query.where(Transaction.transaction_date <= end_date)
+        if session.scalar(query) is not None:
+            return True
+        earlier, reverses_id = 0, self.reverses_id
+        while reverses_id is not None:
+            earlier += 1
+            reverses_id = session.scalar(
+                select(Transaction.reverses_id).where(Transaction.id == reverses_id)
+            )
+        return earlier % 2 == 1
+
+    def _clears_by_assignment(self, session, account: Account) -> bool:
+        """Whether a reversal of the entry, or the entry it reverses, clears by Assignment."""
+        if self.compound or account.id != self.account_id:
+            return False
+        return self.reverses_id is None or not session.scalar(
+            select(Transaction.compound).where(Transaction.id == self.reverses_id)
+        )
+
+    def posted_to(
+        self, session, account: Account, end_date: datetime = None
+    ) -> Decimal:
+        """
+        Gets what the Journal Entry posted to an Account as an open item, before anything
+        cleared it, whether the Account is its main Account or that of a Line Item.
+
+        Args:
+            session (Session): The accounting session to which the Journal Entry belongs.
+            account (Account): The Account.
+            end_date (datetime, optional): Count reversals at or before this timestamp.
+                Defaults to all reversals.
+
+        Returns:
+            Decimal: The net amount in the Account's Currency, debit positive, 0 if it was
+            reversed, or None if the Journal Entry is not posted to the Account.
+        """
+        if self._clears_by_assignment(session, account):
+            return super().posted_to(session, account, end_date)
+        local = account.sums_local()
+        if not local and self.currency_id != account.currency_id:
+            return None
+        if (
+            session.scalars(
+                select(Ledger.id)
+                .where(Ledger.transaction_id == self.id)
+                .where(Ledger.post_account_id == account.id)
+                .limit(1)
+            ).first()
+            is None
+        ):
+            return None
+        if self._cancelled(session, end_date):
+            return Decimal(0)
+        return money_quantize(self.contribution(session, account, local=local))
 
     def validate(self, session) -> None:
         """

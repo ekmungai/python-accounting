@@ -25,7 +25,6 @@ from python_accounting.exceptions import (
     HangingTransactionsError,
     PostedRecordError,
     MixedCurrencyError,
-    ForeignCurrencyAccountError,
     InvalidStatementCategoryError,
     InvalidCategoryError,
 )
@@ -553,7 +552,9 @@ class Account(IsolatingMixin, Recyclable):
                 be included in the statement.
             schedule (bool): Whether to exclude assignable Transactions and only list
                 clearable Transactions with outstanding amounts. Assignments are included
-                through the end date.
+                through the end date. A Journal Entry is listed with the amount it posted
+                to this Account, as its main Account or through a Line Item, if it
+                increases what is owed.
             local (bool): Whether to give a statement's amounts in the Entity's reporting
                 Currency instead of the Account's own Currency. A schedule is always in the
                 Account's own Currency, and gives each Transaction's outstanding amount in
@@ -635,7 +636,9 @@ class Account(IsolatingMixin, Recyclable):
                 .filter(Transaction.entity_id == self.entity_id)
                 .filter(Ledger.entity_id == self.entity_id)
             )
-            if not local:
+            # A schedule of an Account in the reporting Currency lists the amount a
+            # foreign Journal Entry posted to it, in the reporting Currency.
+            if not (local or schedule and self.sums_local()):
                 transactions = transactions.filter(
                     Transaction.currency_id == self.currency_id
                 )
@@ -670,26 +673,22 @@ class Account(IsolatingMixin, Recyclable):
                 transactions.order_by(Transaction.transaction_date).distinct()
             ):
                 if schedule:
-                    cleared = transaction.cleared(session, end_date=end_date)
+                    amount = transaction.amount
                     if (
-                        transaction.amount  # pylint: disable=too-many-boolean-expressions
-                        - cleared
-                        == 0
-                        or (
-                            transaction.transaction_type
-                            == Transaction.TransactionType.JOURNAL_ENTRY
-                            and (
-                                (
-                                    self.account_type == Account.AccountType.RECEIVABLE
-                                    and transaction.credited
-                                )
-                                or (
-                                    self.account_type == Account.AccountType.PAYABLE
-                                    and not transaction.credited
-                                )
-                            )
-                        )
+                        transaction.transaction_type
+                        == Transaction.TransactionType.JOURNAL_ENTRY
                     ):
+                        # What it posted to this Account, on either side of the entry.
+                        # Only the side that increases what is owed is an open item.
+                        amount = transaction.posted_to(session, self, end_date) or 0
+                        if self.account_type == Account.AccountType.PAYABLE:
+                            amount = -amount
+                        if amount <= 0:
+                            continue
+                    cleared = transaction.cleared(
+                        session, end_date=end_date, account=self
+                    )
+                    if amount - cleared == 0:
                         continue
                     (
                         transaction.cleared_amount,
@@ -697,19 +696,19 @@ class Account(IsolatingMixin, Recyclable):
                         transaction.age,
                     ) = (
                         cleared,
-                        transaction.amount - cleared,
+                        amount - cleared,
                         (end_date - transaction.transaction_date).days,
                     )
                     transaction.local_uncleared_amount = money_quantize(
                         Decimal(transaction.uncleared_amount)
                         * Decimal(
                             1
-                            if transaction.exchange_rate is None
+                            if self.sums_local() or transaction.exchange_rate is None
                             else transaction.exchange_rate
                         ),
                         reporting.decimal_places if reporting else None,
                     )
-                    statement["total_amount"] += transaction.amount
+                    statement["total_amount"] += amount
                     statement["cleared_amount"] += transaction.cleared_amount
                     statement["uncleared_amount"] += transaction.uncleared_amount
                 else:
@@ -738,8 +737,8 @@ class Account(IsolatingMixin, Recyclable):
         Raises:
             InvalidCategoryAccountTypeError: If the account type of the Account
                 does not match that of its assigned Category.
-            ForeignCurrencyAccountError: If the Account is being created in
-                a currency other than the Entity's reporting currency while
+            ForeignCurrencyAccountError: If the Account is being created in,
+                or moved to, a currency other than the Entity's reporting currency while
                 the Entity is not multi-currency.
             InvalidStatementCategoryError: If the statement category is not one for the
                 type of the Account.
@@ -751,7 +750,6 @@ class Account(IsolatingMixin, Recyclable):
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Category,
-            Currency,
             Entity,
         )
 
@@ -770,30 +768,17 @@ class Account(IsolatingMixin, Recyclable):
         ):
             self.account_code = self._get_account_code(session)
 
-        # M10: multi_currency means something. An Entity that is not
-        # multi-currency and has a reporting currency set takes no new
-        # Account in another currency, so the mixed sums the reports
-        # refuse cannot be created in the first place. An Entity with
-        # no reporting currency set behaves as before, so existing
-        # users are not broken. Only creation is refused; Accounts
-        # that already exist are left alone.
-        if inspect(self).pending and self.entity_id is not None:
+        # M10: an Entity that is not multi-currency and has a reporting
+        # currency set takes no new Account in another currency, nor one
+        # moved to another currency. Without a reporting currency it
+        # behaves as before. Accounts that already exist are left alone,
+        # but take no new foreign Transactions or Balances.
+        if self.entity_id is not None and (
+            inspect(self).pending or "currency_id" in changed
+        ):
             entity = session.get(Entity, self.entity_id)
-            if (
-                entity is not None
-                and not entity.multi_currency
-                and entity.currency_id is not None
-                and self.currency_id != entity.currency_id
-            ):
-                reporting = session.get(Currency, entity.currency_id)
-                account_currency = session.get(Currency, self.currency_id)
-                raise ForeignCurrencyAccountError(
-                    entity.name,
-                    reporting.code if reporting is not None else entity.currency_id,
-                    account_currency.code
-                    if account_currency is not None
-                    else self.currency_id,
-                )
+            if entity is not None:
+                entity.check_currency(session, self.currency_id, "an Account")
 
         if self.category_id:
             # Looked up without isolation so a Category of another

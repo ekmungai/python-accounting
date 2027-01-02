@@ -80,16 +80,17 @@ class AgingSchedule:
         # Kept apart from the Accounts, whose attributes the next schedule replaces.
         self._account_balances = []
 
-        for account, transactions in [
-            (
-                account,
-                account.statement(session, None, self.end_date, True)["transactions"],
-            )
-            for account in session.query(Account)
+        for account in (
+            session.query(Account)
             .filter(Account.account_type == account_type)
             .filter(Account.entity_id == session.entity.id)
             .all()
-        ]:
+        ):
+            # Added up before the next Account's schedule is made: a Journal Entry can be
+            # in both, and carries the outstanding amount of the last one it was listed in.
+            transactions = account.statement(session, None, self.end_date, True)[
+                "transactions"
+            ]
             if transactions:
                 # #66: the brackets add outstanding amounts in the
                 # reporting currency, when the Entity has one.

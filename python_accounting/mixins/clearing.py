@@ -21,7 +21,31 @@ class ClearingMixin:
     assignable Transactions.
     """
 
-    def cleared(self, session, end_date: datetime = None) -> Decimal:
+    def posted_to(  # pylint: disable=unused-argument
+        self, session, account, end_date: datetime = None
+    ) -> Decimal:
+        """
+        Gets what the Transaction posted to an Account as an open item, before anything
+        cleared it. An invoice, a bill and a Balance are open items of their main Account;
+        a Journal Entry can be one of any Account it is posted to.
+
+        Args:
+            session (Session): The accounting session to which the Transaction belongs.
+            account (Account): The Account.
+            end_date (datetime, optional): Count reversals at or before this timestamp.
+                Defaults to all reversals.
+
+        Returns:
+            Decimal: The amount in the Account's Currency, debit positive, or None if the
+            Transaction is not posted to the Account.
+        """
+        if account.id != self.account_id:
+            return None
+        return -self.amount if self.credited else self.amount
+
+    def cleared(
+        self, session, end_date: datetime = None, account=None
+    ) -> Decimal:
         """
         Gets how much of the Transaction amount has been cleared by assignable Transactions.
 
@@ -29,12 +53,15 @@ class ClearingMixin:
             session (Session): The accounting session to which the Transaction belongs.
             end_date (datetime, optional): Include assignments at or before this timestamp.
                 Defaults to all assignments.
+            account (Account, optional): Include only what was cleared on this Account, as
+                a Journal Entry can be outstanding on more than one. Defaults to all.
 
         Returns:
             Decimal: The total amount of assignments made against Transaction.
         """
         from python_accounting.models import (  # pylint: disable=import-outside-toplevel
             Assignment,
+            Transaction,
         )
 
         query = (
@@ -49,6 +76,12 @@ class ClearingMixin:
         )
         if end_date is not None:
             query = query.filter(Assignment.assignment_date <= end_date)
+        if account is not None:
+            query = query.filter(
+                Assignment.transaction_id.in_(
+                    select(Transaction.id).where(Transaction.account_id == account.id)
+                )
+            )
 
         return query.scalar() or 0
 
