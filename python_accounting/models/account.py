@@ -661,7 +661,7 @@ class Account(IsolatingMixin, Recyclable):
                     .filter(Balance.carried_forward.is_(False))
                     .filter(Balance.transaction_date <= end_date)
                     .filter(Balance.entity_id == self.entity_id)
-                    .order_by(Balance.transaction_date)
+                    .order_by(Balance.transaction_date, Balance.id)
                 )
             else:
                 transactions = transactions.filter(
@@ -670,7 +670,9 @@ class Account(IsolatingMixin, Recyclable):
                 balance = statement["closing_balance"] = statement["opening_balance"]
 
             for transaction in list(balances) + list(
-                transactions.order_by(Transaction.transaction_date).distinct()
+                transactions.order_by(
+                    Transaction.transaction_date, Transaction.id
+                ).distinct()
             ):
                 if schedule:
                     amount = transaction.amount
